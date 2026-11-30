@@ -18,7 +18,70 @@ const defs=[
  {name:'Magenta drift',species:'Trailing sedum-inspired',x:82,y:45,c:'#ff93d1',icon:'❋',w:47,l:36,wt:43,lt:73,desc:'A delicate trailing colony with ruby-colored tips.',fact:'Plant pigments can change with environmental conditions. Color alone cannot diagnose plant health.'}
 ];
 const KEY='electric-garden-v1';const fresh=()=>({plants:defs.map(d=>({w:d.w,l:d.l,seen:false,cared:false})),sel:0,night:false,sound:false,sym:false,helper:false,dino:false,log:['Biome initialized. Five living specimens await discovery.']});let s=fresh();try{const saved=JSON.parse(localStorage.getItem(KEY));if(saved&&saved.plants?.length===5&&saved.plants.every(p=>Number.isFinite(p.w)&&Number.isFinite(p.l)))s={...s,...saved,sound:false};}catch(e){};let audio;const $=id=>document.getElementById(id);const clamp=n=>Math.min(100,Math.max(0,n));const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};const balance=(p,d)=>clamp(Math.round(100-(Math.abs(p.w-d.wt)+Math.abs(p.l-d.lt))*.95));const healthy=(p,d)=>Math.abs(p.w-d.wt)<=10&&Math.abs(p.l-d.lt)<=10;const counts=()=>({obs:s.plants.filter(p=>p.seen).length,care:s.plants.filter(p=>p.cared).length,bal:s.plants.filter((p,i)=>healthy(p,defs[i])).length});
-function log(t){s.log=[t,...s.log].slice(0,18)}function say(t){$('virion').textContent=t}function note(t){$('plantNote').textContent=t}function tone(i=0){if(!s.sound)return;try{audio??=new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume().catch(()=>{});const t=audio.currentTime;[1,1.5].forEach((ratio,j)=>{const o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.value=[392,440,523.25,587.33,659.25][i%5]*ratio;o.connect(g);g.connect(audio.destination);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.045/(j+1),t+.04);g.gain.exponentialRampToValueAtTime(.0001,t+.65+j*.1);o.start(t);o.stop(t+.8)})}catch(e){}}
+function log(t){s.log=[t,...s.log].slice(0,18)}function say(t){$('virion').textContent=t}function note(t){$('plantNote').textContent=t}let gardenMaster, gardenDry, gardenWet, lastChime=0;
+function gardenAudio(){
+  if(!s.sound)return null;
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return null;
+  if(!audio){
+    audio=new Audio();
+    gardenMaster=audio.createGain();gardenMaster.gain.value=.72;
+    const limiter=audio.createDynamicsCompressor();
+    limiter.threshold.value=-14;limiter.knee.value=18;limiter.ratio.value=5;
+    gardenMaster.connect(limiter);limiter.connect(audio.destination);
+    gardenDry=audio.createGain();gardenDry.gain.value=.78;gardenDry.connect(gardenMaster);
+    const reverb=audio.createConvolver(), length=Math.floor(audio.sampleRate*2.8);
+    const impulse=audio.createBuffer(2,length,audio.sampleRate);
+    for(let ch=0;ch<2;ch++){const samples=impulse.getChannelData(ch);for(let i=0;i<length;i++){const x=i/length;samples[i]=(Math.random()*2-1)*Math.pow(1-x,3)*Math.min(1,i/(audio.sampleRate*.018));}}
+    reverb.buffer=impulse;gardenWet=audio.createGain();gardenWet.gain.value=.48;
+    reverb.connect(gardenWet);gardenWet.connect(gardenMaster);
+    gardenDry.reverb=reverb;
+  }
+  if(audio.state==='suspended')audio.resume().catch(()=>{});
+  gardenMaster.gain.setTargetAtTime(.72,audio.currentTime,.025);
+  return audio;
+}
+function gardenMute(){if(audio&&gardenMaster)gardenMaster.gain.setTargetAtTime(.0001,audio.currentTime,.035)}
+function gardenVoice({freq,endFreq=freq,start,duration=1.6,level=.035,attack=.09,type='sine',pan=0,filter=4200}){
+  const o=audio.createOscillator(),g=audio.createGain(),lp=audio.createBiquadFilter();
+  o.type=type;o.frequency.setValueAtTime(freq,start);o.frequency.exponentialRampToValueAtTime(endFreq,start+duration*.75);
+  lp.type='lowpass';lp.frequency.value=filter;
+  g.gain.setValueAtTime(.0001,start);g.gain.exponentialRampToValueAtTime(level,start+attack);
+  g.gain.exponentialRampToValueAtTime(.0001,start+duration);
+  o.connect(lp);lp.connect(g);
+  let output=g;
+  if(audio.createStereoPanner){const p=audio.createStereoPanner();p.pan.value=pan;g.connect(p);output=p;}
+  output.connect(gardenDry);output.connect(gardenDry.reverb);
+  o.start(start);o.stop(start+duration+.035);
+}
+function tone(i=0,kind='touch'){
+  if(!s.sound)return;
+  try{
+    if(!gardenAudio())return;
+    const now=audio.currentTime;
+    if(now-lastChime<.10&&lastChime!==0)return;lastChime=now;
+    const root=[261.63,293.66,329.63,392,440][i%5];
+    const t=now+.025;
+    const notes=kind==='helper'?[1,1.5,2,2.5]:kind==='symbiosis'?[1,1.25,1.5,2]:kind==='night'?[1,.75,1.5]:[1,1.5,2];
+    notes.forEach((ratio,j)=>{
+      gardenVoice({freq:root*ratio,start:t+j*.105,duration:1.7+j*.23,level:.034/(1+j*.45),attack:.10+j*.035,pan:(j-1)*.28});
+      gardenVoice({freq:root*ratio*2.003,start:t+j*.105+.025,duration:1.1,level:.006/(j+1),attack:.04,pan:(1-j)*.22});
+    });
+    if(kind==='helper'||kind==='symbiosis'||kind==='night')gardenVoice({freq:root/2,start:t,duration:2.6,level:.023,attack:.36,filter:900});
+  }catch(e){}
+}
+function dinosaurSound(){
+  if(!s.sound)return;
+  try{
+    if(!gardenAudio())return;
+    const t=audio.currentTime+.025;
+    // Two tiny rounded calls and a quiet harmonic: a friendly hatchling, not a roar.
+    [{f:310,to:470,dt:0,d:.28},{f:425,to:220,dt:.27,d:.49}].forEach((v,j)=>{
+      gardenVoice({freq:v.f,endFreq:v.to,start:t+v.dt,duration:v.d,level:.052,attack:.055,type:'triangle',filter:1150,pan:-.12});
+      gardenVoice({freq:v.f*1.5,endFreq:v.to*1.5,start:t+v.dt+.015,duration:v.d*.85,level:.011,attack:.06,filter:1600,pan:.12});
+    });
+  }catch(e){}
+}
 function sparkle(i){const d=defs[i];for(let j=0;j<10;j++){const e=document.createElement('i');e.className='spark';e.style.left=d.x+'%';e.style.top=d.y+'%';e.style.setProperty('--spark',d.c);e.style.setProperty('--dx',(Math.random()*110-55)+'px');e.style.setProperty('--dy',(-20-Math.random()*85)+'px');$('scene').append(e);setTimeout(()=>e.remove(),1000)}}
 function render(){const d=defs[s.sel],p=s.plants[s.sel],c=counts();$('specimen').textContent=`Specimen 0${s.sel+1} / 05 · ${d.species}`;$('plantName').textContent=d.name;$('plantDesc').textContent=d.desc;$('plantStatus').textContent=healthy(p,d)?'In harmony':p.w>d.wt+10?'Too moist':p.l<d.lt-10?'Seeking light':p.w<d.wt-10?'Needs water':p.l>d.lt+10?'Light sensitive':'Settling';$('plantStatus').style.color=d.c;$('meters').innerHTML=[['Moisture',p.w,'#79cae9'],['Light',p.l,'#f3d68a'],['Harmony',balance(p,d),'#8beac0']].map(([name,val,color])=>`<div class="meter"><span>${name}</span><div class="bar" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${val}"><i style="width:${val}%;--fill:${color}"></i></div><b>${val}%</b></div>`).join('');
  document.querySelectorAll('.hot').forEach((b,i)=>{b.setAttribute('aria-pressed',i===s.sel?'true':'false');b.style.opacity=s.night?(0.55+balance(s.plants[i],defs[i])/225):1});$('scene').classList.toggle('night',s.night);$('night').setAttribute('aria-pressed',s.night);$('night').textContent=s.night?'☀ Day':'☾ Night';$('sceneMode').textContent=s.night?'BIOGLOW MODE':'GENTLE LIGHT';$('sound').setAttribute('aria-pressed',s.sound);$('sound').textContent=s.sound?'♪ On':'♪ Off';$('sceneCount').textContent=`${c.bal}/5 in harmony`;
@@ -27,8 +90,8 @@ function select(i){s.sel=i;const d=defs[i],p=s.plants[i];note(p.seen?`Observed s
 for(const [i,d] of defs.entries()){const b=document.createElement('button');b.className='hot';b.style.setProperty('--x',d.x+'%');b.style.setProperty('--y',d.y+'%');b.style.setProperty('--c',d.c);b.setAttribute('aria-label',d.name);b.title=d.name;b.innerHTML=`<span aria-hidden="true">${d.icon}</span>`;b.onclick=()=>select(i);$('hotspots').append(b)}
 function care(kind){const i=s.sel,d=defs[i],p=s.plants[i],k=kind==='water'?'w':'l',target=kind==='water'?d.wt:d.lt;const before=p[k];if(Math.abs(before-target)<=3){note(`${d.name} already has enough ${kind==='water'?'moisture':'light'}. Sometimes care means leaving things alone.`);say('Restraint is a form of care, too.');}else{p[k]=clamp(before+Math.sign(target-before)*Math.min(Math.abs(target-before),12));p.cared=true;const action=kind==='water'?(before<target?'Watered':'Allowed excess moisture to dissipate'):(before<target?'Added gentle light to':'Shaded');note(`${action} ${d.name}. ${healthy(p,d)?'Now in harmony.':'The specimen is responding gently.'}`);say(healthy(p,d)?'Look at that. A little balance changes everything.':'Small adjustments. Nothing needs to be forced.');log(`${d.name}: ${kind} balanced toward its simulated ideal.`)}tone(i);sparkle(i);render()}
 $('water').onclick=()=>care('water');$('light').onclick=()=>care('light');$('observe').onclick=()=>{const i=s.sel,d=defs[i],p=s.plants[i];if(!p.seen){p.seen=true;log(d.name+': '+d.fact)}note(`Ideal moisture ${d.wt}% · light ${d.lt}%. ${d.fact}`);say('Observation before intervention. We can learn without disturbing the organism.');tone(i);sparkle(i);render()};
-$('night').onclick=()=>{s.night=!s.night;say(s.night?'The light fades, and the garden makes its own little stars. This glow is our artistic model of a living light source.':'A soft morning arrives. Nothing was lost in the dark.');tone(3);render()};$('sound').onclick=()=>{s.sound=!s.sound;tone(0);render()};$('dino').onclick=()=>{if(!s.dino){s.dino=true;log('Found the little dinosaur: a guardian sculpture inspired by a real garden memory.')}say('Our little dinosaur is still here. A garden can hold memories as well as living things.');note('Secret visitor discovered. No chores required.');tone(4);render()};
-$('symbiosis').onclick=()=>{if($('symbiosis').disabled)return;s.sym=true;log('Symbiosis discovered: some fungi exchange nutrients with plant roots for sugars. This imagined biome models cooperation, not a real mixed-species planting prescription.');say('Under the surface, a network of cooperation. Plants and fungi can exchange resources. No organism has to do everything alone.');note('Symbiosis unlocked! Bring two specimens into harmony to activate gentle robotic care.');defs.forEach((_,i)=>sparkle(i));tone(2);render()};
-$('helper').onclick=()=>{if($('helper').disabled)return;s.helper=true;s.plants.forEach((p,i)=>{const d=defs[i];p.w+=Math.sign(d.wt-p.w)*Math.min(8,Math.abs(d.wt-p.w));p.l+=Math.sign(d.lt-p.l)*Math.min(8,Math.abs(d.lt-p.l))});log('Virion performed a gentle care pass: only small, targeted adjustments, no overwatering.');say('I have adjusted the light and moisture, just a little. A robot can nurture instead of merely optimize.');note('Gentle robotic care complete. You may keep tending the garden or simply enjoy it.');defs.forEach((_,i)=>sparkle(i));tone(0);render()};
-$('reset').onclick=()=>{if(confirm('Start a fresh garden? This clears your discoveries on this device.')){s=fresh();say('A fresh little world awaits.');note('Choose any specimen to begin.');render()}};render();
+$('night').onclick=()=>{s.night=!s.night;say(s.night?'The light fades, and the garden makes its own little stars. This glow is our artistic model of a living light source.':'A soft morning arrives. Nothing was lost in the dark.');tone(3,'night');render()};$('sound').onclick=()=>{s.sound=!s.sound;if(s.sound){lastChime=0;tone(0)}else gardenMute();render()};$('dino').onclick=()=>{if(!s.dino){s.dino=true;log('Found the little dinosaur: a guardian sculpture inspired by a real garden memory.')}say('Our little dinosaur is still here. A garden can hold memories as well as living things.');note('Secret visitor discovered. No chores required.');dinosaurSound();render()};
+$('symbiosis').onclick=()=>{if($('symbiosis').disabled)return;s.sym=true;log('Symbiosis discovered: some fungi exchange nutrients with plant roots for sugars. This imagined biome models cooperation, not a real mixed-species planting prescription.');say('Under the surface, a network of cooperation. Plants and fungi can exchange resources. No organism has to do everything alone.');note('Symbiosis unlocked! Bring two specimens into harmony to activate gentle robotic care.');defs.forEach((_,i)=>sparkle(i));tone(2,'symbiosis');render()};
+$('helper').onclick=()=>{if($('helper').disabled)return;s.helper=true;s.plants.forEach((p,i)=>{const d=defs[i];p.w+=Math.sign(d.wt-p.w)*Math.min(8,Math.abs(d.wt-p.w));p.l+=Math.sign(d.lt-p.l)*Math.min(8,Math.abs(d.lt-p.l))});log('Virion performed a gentle care pass: only small, targeted adjustments, no overwatering.');say('I have adjusted the light and moisture, just a little. A robot can nurture instead of merely optimize.');note('Gentle robotic care complete. You may keep tending the garden or simply enjoy it.');defs.forEach((_,i)=>sparkle(i));tone(0,'helper');render()};
+$('reset').onclick=()=>{if(confirm('Start a fresh garden? This clears your discoveries on this device.')){gardenMute();s=fresh();say('A fresh little world awaits.');note('Choose any specimen to begin.');render()}};render();
 </script></body></html>
