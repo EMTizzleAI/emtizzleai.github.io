@@ -1,0 +1,2 @@
+User-agent: *
+Sitemap: https://emtizzleai.github.io/sitemap.xml
