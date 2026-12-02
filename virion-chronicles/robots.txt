@@ -1,0 +1,2 @@
+User-agent: *
+Sitemap: https://virion-chronicles.onrender.com/sitemap.xml
