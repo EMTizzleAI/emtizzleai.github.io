@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Andromeda Ambard — full-stack developer, AI analyst and security researcher building local AI, agents, software and embodied systems.">
 <title>Andromeda Ambard // EMTizzle AI</title>
-<!-- Homepage artwork revision: clean-art-v2 -->
+<!-- Homepage artwork revision: starlight-v3 -->
 <style>
 :root{--pink:#ff2db2;--hot:#ff5ad9;--cyan:#5df8ff;--violet:#9a63ff;--bg:#08070d;--panel:#11101a;--text:#fff7ff;--muted:#c7b9cb;--line:#392641}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(circle at 85% 5%,#26102e 0,transparent 30%),radial-gradient(circle at 10% 45%,#081d25 0,transparent 25%),var(--bg);color:var(--text);font:16px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:hidden}
@@ -81,8 +81,14 @@ nav .navlinks{flex-wrap:wrap;justify-content:flex-end}.navlinks .maker-link{colo
 @media(max-width:700px){.echo-feature .echo-poster{aspect-ratio:16/9;min-height:170px;grid-row:1}.echo-feature .actions .btn{flex:1 1 100%;text-align:center}}
 .echo-art{margin:0;min-width:0}.echo-art a{display:block;overflow:hidden;border:1px solid #7763a0;background:#100e1b}.echo-art img{display:block;width:100%;height:auto}.echo-art figcaption{font:700 .68rem/1.6 ui-monospace,monospace;color:#d5bfff;margin-top:9px;letter-spacing:.08em}.echo-thumb img{object-position:center}.echo-feature{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}@media(max-width:700px){.echo-feature{grid-template-columns:1fr}.echo-art{grid-row:1}}
 
-/* Clean artwork edition: disable all former CRT and grid overlays. */
-body::before,body::after,.matrix-phone::after,.echo-thumb::before,.echo-poster::before{content:none!important;display:none!important;background:none!important}
+/* Background-only CRT texture and slowly drifting stars. No effect overlays the artwork. */
+body{position:relative;isolation:isolate;background:repeating-linear-gradient(0deg,transparent 0 3px,#c7b6ff0d 3px 4px),radial-gradient(circle at 85% 5%,#26102e 0,transparent 30%),radial-gradient(circle at 10% 45%,#081d25 0,transparent 25%),var(--bg)}
+body::before,body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none}
+body::before{background:radial-gradient(2px 2px at 12% 18%,#e5cfff 20%,transparent 100%),radial-gradient(1.5px 1.5px at 72% 11%,#7dfaff 20%,transparent 100%),radial-gradient(2px 2px at 91% 53%,#ffd5f5 20%,transparent 100%),radial-gradient(1px 1px at 36% 76%,#fff 20%,transparent 100%),radial-gradient(2px 2px at 57% 42%,#b69dff 20%,transparent 100%);background-size:347px 311px;animation:background-twinkle 7s ease-in-out infinite}
+body::after{background:radial-gradient(1.5px 1.5px at 25% 33%,#a9fdff 20%,transparent 100%),radial-gradient(2px 2px at 83% 65%,#e6beff 20%,transparent 100%),radial-gradient(1px 1px at 48% 91%,#fff 20%,transparent 100%);background-size:431px 379px;animation:background-twinkle 10s ease-in-out -4s infinite}
+@keyframes background-twinkle{0%,100%{opacity:.2}50%{opacity:.72}}
+.matrix-phone::after,.echo-thumb::before,.echo-poster::before{content:none!important;display:none!important;background:none!important}
+@media(prefers-reduced-motion:reduce){body::before,body::after{animation:none;opacity:.35}}
 </style></head><body>
 <div class="wrap"><nav><div class="logo">EMTIZZLE <b>AI</b></div><div class="navlinks"><a href="#work">WORK</a><a class="maker-link" href="meet-the-maker.html">MEET THE MAKER</a><a href="#contact">CONTACT</a><a href="https://github.com/EMTizzleAI">GITHUB ↗</a></div></nav>
 <header class="hero"><div class="status">SYSTEM ONLINE // BUILD MODE</div><h1>CODE.<br><span class="neon">BREAK.</span><br>BUILD BETTER.<span class="cute"> ♡</span></h1>
