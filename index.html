@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Andromeda Ambard — full-stack developer, AI analyst and security researcher building local AI, agents, software and embodied systems.">
 <title>Andromeda Ambard // EMTizzle AI</title>
+<!-- Homepage artwork revision: clean-art-v2 -->
 <style>
 :root{--pink:#ff2db2;--hot:#ff5ad9;--cyan:#5df8ff;--violet:#9a63ff;--bg:#08070d;--panel:#11101a;--text:#fff7ff;--muted:#c7b9cb;--line:#392641}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(circle at 85% 5%,#26102e 0,transparent 30%),radial-gradient(circle at 10% 45%,#081d25 0,transparent 25%),var(--bg);color:var(--text);font:16px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:hidden}
@@ -22,7 +23,7 @@ section{padding:90px 0;border-bottom:1px solid var(--line)}.tag{font:700 .75rem 
 .code-rain{position:absolute;inset:-35% 4% 0;z-index:1;color:#69ff8c;font:700 .66rem/1.7 ui-monospace,monospace;letter-spacing:.18em;word-break:break-all;opacity:.18;text-shadow:0 0 7px #69ff8c;animation:codefall 14s linear infinite}
 .code-rain.two{inset:-60% -4% 0 10%;opacity:.09;animation-duration:21s;animation-direction:reverse}
 .photoreal-phone{position:absolute;z-index:3;left:50%;top:50%;width:108%;max-width:none;height:auto;display:block;transform:translate(-50%,-50%);filter:brightness(1.32) contrast(1.08) saturate(.92) drop-shadow(0 22px 30px #000) drop-shadow(0 0 24px #69ff8c55);animation:phonebreath 3.6s ease-in-out infinite}
-.matrix-phone:after{content:"";position:absolute;inset:0;z-index:4;pointer-events:none;background:repeating-linear-gradient(0deg,transparent 0 3px,#8aff9a08 4px);mix-blend-mode:screen}
+
 .matrix-phone:hover .photoreal-phone{filter:brightness(1.42) contrast(1.1) saturate(.96) drop-shadow(0 22px 32px #000) drop-shadow(0 0 34px #69ff8c88)}
 .matrix-phone:hover .code-rain{opacity:.27}
 @keyframes codefall{from{transform:translateY(-18%)}to{transform:translateY(35%)}}
@@ -67,7 +68,7 @@ nav .navlinks{flex-wrap:wrap;justify-content:flex-end}.navlinks .maker-link{colo
 /* Echo City // Metaspace Division */
 .echo-project{--project-color:#d5bfff;border-color:#66518d;background:#100e1b}
 .echo-thumb,.echo-poster{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 18%,#805dbb55,transparent 55%),radial-gradient(ellipse at 14% 80%,#59d4e433,transparent 48%),linear-gradient(145deg,#1a1734,#090b18 80%);color:#f0e9ff}
-.echo-thumb:before,.echo-poster:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(90deg,transparent 0 39px,#cab8ff12 40px),repeating-linear-gradient(0deg,transparent 0 39px,#cab8ff12 40px);mask-image:linear-gradient(transparent,#000)}
+
 .echo-mark{font:400 clamp(1.3rem,4vw,2.6rem)/1 Georgia,serif;letter-spacing:.05em;text-shadow:0 0 25px #a98bff}
 .echo-caption{font:700 clamp(.49rem,1.3vw,.66rem)/1.6 ui-monospace,monospace;letter-spacing:.08em;color:#b7f0ff;margin:8px 0}
 .echo-feature{border-color:#66518d;background:radial-gradient(ellipse at 95% 0,#30224e,transparent 65%),#100e1b}
@@ -79,6 +80,9 @@ nav .navlinks{flex-wrap:wrap;justify-content:flex-end}.navlinks .maker-link{colo
 .echo-feature a:focus-visible,.echo-hero-link:focus-visible{outline:2px solid #e5dcff;outline-offset:4px}
 @media(max-width:700px){.echo-feature .echo-poster{aspect-ratio:16/9;min-height:170px;grid-row:1}.echo-feature .actions .btn{flex:1 1 100%;text-align:center}}
 .echo-art{margin:0;min-width:0}.echo-art a{display:block;overflow:hidden;border:1px solid #7763a0;background:#100e1b}.echo-art img{display:block;width:100%;height:auto}.echo-art figcaption{font:700 .68rem/1.6 ui-monospace,monospace;color:#d5bfff;margin-top:9px;letter-spacing:.08em}.echo-thumb img{object-position:center}.echo-feature{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}@media(max-width:700px){.echo-feature{grid-template-columns:1fr}.echo-art{grid-row:1}}
+
+/* Clean artwork edition: disable all former CRT and grid overlays. */
+body::before,body::after,.matrix-phone::after,.echo-thumb::before,.echo-poster::before{content:none!important;display:none!important;background:none!important}
 </style></head><body>
 <div class="wrap"><nav><div class="logo">EMTIZZLE <b>AI</b></div><div class="navlinks"><a href="#work">WORK</a><a class="maker-link" href="meet-the-maker.html">MEET THE MAKER</a><a href="#contact">CONTACT</a><a href="https://github.com/EMTizzleAI">GITHUB ↗</a></div></nav>
 <header class="hero"><div class="status">SYSTEM ONLINE // BUILD MODE</div><h1>CODE.<br><span class="neon">BREAK.</span><br>BUILD BETTER.<span class="cute"> ♡</span></h1>
