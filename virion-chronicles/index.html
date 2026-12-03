@@ -75,6 +75,16 @@
 @keyframes lantern-appear{from{opacity:.2;transform:scale(.98)}to{opacity:1;transform:scale(1)}}
 @media(max-width:720px){.artifact{border-radius:48px 48px 8px 8px;padding-top:34px}.artifact>.label{letter-spacing:.16em;overflow-wrap:anywhere}}
 @media(prefers-reduced-motion:reduce){.prob-device.solved.art-ready .lantern-portrait{animation:none}}
+
+/* Containment landscape — desktop edition. Mobile retains the original compact layout. */
+@media(min-width:900px){
+body{background-color:#100e18;background-image:linear-gradient(90deg,rgba(9,12,23,.57),rgba(11,13,25,.22) 33%,rgba(9,12,23,.18) 72%,rgba(9,12,23,.35)),url('virion-background.webp');background-position:center,center;background-size:cover,cover;background-repeat:no-repeat;background-attachment:fixed,fixed}
+header,footer{background:#100e18b8;backdrop-filter:blur(12px);border-radius:0 0 6px 6px}
+.hero>div{padding:28px 22px;background:linear-gradient(90deg,#100e18d9,#100e188c 77%,#100e1800);border-radius:7px;text-shadow:0 2px 10px #000}
+.archive,.story,.note{background:#100e18eb;box-shadow:0 12px 40px #05071066;border-radius:8px;padding:28px 32px}
+.story{padding-top:42px}
+.artifact{background:radial-gradient(ellipse at 50% 38%,#123b3fe8,transparent 55%),linear-gradient(155deg,#281d30f5,#100e18f7 70%)}
+}
 </style>
 </head>
 <body>
