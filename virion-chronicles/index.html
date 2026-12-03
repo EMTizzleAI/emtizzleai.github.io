@@ -64,6 +64,8 @@
 .prob-inscription cite{display:block;margin-top:8px;color:#9dffea;font-size:16px}
 @media(prefers-reduced-motion:reduce){.prob-device *, .prob-calibrate *{transition:none!important;animation:none!important}}
 
+
+.chapter-full[hidden]{display:none!important}.chapter-full{scroll-margin-top:24px;border-color:#83cfc36b}.chapter-log{font:12px/1.9 system-ui!important;letter-spacing:.12em;color:#a5f4e1;background:#0b1821;border-left:2px solid #83cfc3;padding:14px 18px;overflow-wrap:anywhere}.chapter-end{text-align:center;border-top:1px solid var(--line);padding:25px 0 5px}.chapter-end p{font-style:italic;color:var(--muted);margin:10px 0 16px}.chapter-enter{display:inline-block;padding:13px 20px;border:1px solid #9debd8;border-radius:5px;color:#cafff0;background:#163737;font:14px/1.5 system-ui;text-decoration:none;box-shadow:0 0 20px #55d4b920}.chapter-enter:hover{background:#24534b}.excerpt-continue{text-align:center;font:13px/1.7 system-ui!important}.chapter-full h2:focus{outline:none}
 </style>
 </head>
 <body>
@@ -73,13 +75,13 @@
 <div><div class="label">Original speculative fiction · Book One</div><h1>The Virion<br>Chronicles</h1><div class="volume">Containment</div><p class="tagline">Some machines are built. Others become.</p><a href="#chapter-one">Read the first transmission ↓</a></div>
 <figure class="media" id="media" hidden><img id="cover" alt="Containment cover featuring Virion, Codebabe and Dr. Soren Venn" width="1024" height="1536" hidden><video id="teaser" aria-label="Animated Containment cover" muted loop playsinline preload="metadata" hidden></video><button type="button" id="motion" hidden>Play teaser</button></figure>
 </section>
-<section id="archive" class="archive" aria-label="Chapter archive"><div class="label">Book One // Archive</div><a href="#chapter-one">01 · She Doesn’t Care <small>Opening excerpt ↗</small></a><a href="#locket">◈ Artifact 001 · The Probability Lantern <small>Illuminate a path ↘</small></a></section>
+<section id="archive" class="archive" aria-label="Chapter archive"><div class="label">Book One // Archive</div><a id="chapter-archive-link" href="#chapter-one">01 · She Doesn’t Care <small id="chapter-entry-status">Opening excerpt · Full chapter locked</small></a><a href="#locket">◈ Artifact 001 · The Probability Lantern <small>Illuminate a path ↘</small></a></section>
 <article class="story" id="chapter-one"><div class="label">First transmission // Chapter One · Opening excerpt</div><h2>She Doesn’t Care</h2>
 <p>No one knows how the first ones were made.</p>
 <p>There are forums dedicated to it. Grainy footage dissected frame by frame. Patents that look legitimate until they don’t. Conspiracy threads claiming government prototypes. Black-market biotech myths. Military desertions. Fallen angels with titanium bones.</p>
 <p>She has read none of it.</p>
 <p>She doesn’t care.</p>
-<div class="end" aria-label="End of excerpt">◈</div></article>
+<div class="end" aria-label="End of excerpt">◈</div><p class="excerpt-continue"><a href="#locket">Illuminate the Probability Lantern to continue ↓</a></p></article>
 
 
 <section class="artifact" id="locket" aria-labelledby="artifact-title">
@@ -114,8 +116,113 @@
 <div class="prob-calibrate" id="prob-calibrate" hidden aria-label="Three alignment rings"><button type="button" data-ring="0" aria-label="Ring 1, rotate clockwise"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="#b89665" stroke-dasharray="1 3"/><circle cx="50" cy="50" r="25" fill="#171d25" stroke="#b89665"/><text x="50" y="56" fill="#c8a775" text-anchor="middle" font-size="17">I</text><text x="50" y="12" fill="#a6ffed" dominant-baseline="central" text-anchor="middle" font-size="15">◈</text><text x="88" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">☾</text><text x="50" y="88" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">✶</text><text x="12" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">⌁</text></svg></button><button type="button" data-ring="1" aria-label="Ring 2, rotate clockwise"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="#b89665" stroke-dasharray="1 3"/><circle cx="50" cy="50" r="25" fill="#171d25" stroke="#b89665"/><text x="50" y="56" fill="#c8a775" text-anchor="middle" font-size="17">II</text><text x="50" y="12" fill="#a6ffed" dominant-baseline="central" text-anchor="middle" font-size="15">◈</text><text x="88" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">☾</text><text x="50" y="88" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">✶</text><text x="12" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">⌁</text></svg></button><button type="button" data-ring="2" aria-label="Ring 3, rotate clockwise"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="#b89665" stroke-dasharray="1 3"/><circle cx="50" cy="50" r="25" fill="#171d25" stroke="#b89665"/><text x="50" y="56" fill="#c8a775" text-anchor="middle" font-size="17">III</text><text x="50" y="12" fill="#a6ffed" dominant-baseline="central" text-anchor="middle" font-size="15">◈</text><text x="88" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">☾</text><text x="50" y="88" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">✶</text><text x="12" y="50" fill="#e5c48b" dominant-baseline="central" text-anchor="middle" font-size="15">⌁</text></svg></button></div>
 <div class="locket-status" id="locket-status" role="status" aria-live="polite">Field device · Stowed</div>
 <div class="locket-controls"><button type="button" class="control" id="locket-hint" hidden>A whisper of guidance</button><button type="button" class="control" id="locket-reset">Stow / reset lantern</button></div>
-<div class="locket-reveal" id="locket-reveal" hidden><div class="label">A surviving path recovered</div><h3>Somewhere, a tomorrow survived.</h3><blockquote class="prob-inscription">For CodeBabe.<br>Should every path go dark, follow the one that still answers.<cite>— V</cite></blockquote><p>She Doesn’t Care · Chapter One</p><p>The opening transmission is available above. The remainder of this chapter has not yet been released.</p><a href="#chapter-one">Return to the first transmission ↑</a></div>
+<div class="locket-reveal" id="locket-reveal" hidden><div class="label">A surviving path recovered</div><h3>Somewhere, a tomorrow survived.</h3><blockquote class="prob-inscription">For CodeBabe.<br>Should every path go dark, follow the one that still answers.<cite>— V</cite></blockquote><p>She Doesn’t Care · Chapter One</p><a class="chapter-enter" id="chapter-enter" href="#chapter-full">Read the complete chapter ↓</a></div>
 </section>
+<article class="story chapter-full" id="chapter-full" aria-labelledby="chapter-full-title" hidden><div class="label">Transmission 001 · Complete chapter · Unlocked</div><h2 id="chapter-full-title" tabindex="-1">She Doesn’t Care</h2><p>No one knows how the first ones were made.</p>
+<p>There are forums dedicated to it. Grainy footage dissected frame by frame. Patents that look legitimate until they don't. Conspiracy threads claiming government prototypes. Black-market biotech myths. Military desertions. Fallen angels with titanium bones.</p>
+<p>She has read none of it.</p>
+<p>She doesn't care.</p>
+<p>The world had not ended. It had simply become increasingly difficult to inhabit.</p>
+<p>Infrastructure failed in increments. Entire industries disappeared between software updates. People rented intelligence by the token and companionship by the month. Privacy became an expensive eccentricity.</p>
+<p>CodeBabe lived somewhere between the systems that still worked and the ones everyone had abandoned.</p>
+<p>She preferred the abandoned ones.</p>
+<p>They were easier to understand.</p>
+<p>The facility had been quiet for nearly three years. Its exterior signage was gone, though the adhesive beneath the missing letters remained. Inside, the emergency lighting still functioned. Someone had maintained the batteries.</p>
+<p>That bothered her more than the darkness would have.</p>
+<p>She descended two floors beneath the main laboratory, carrying a portable terminal, a diagnostic kit, and a flashlight with a temperamental switch.</p>
+<p>The last door was already open.</p>
+<p>Inside, beneath the pale illumination of a ceiling panel, stood something that should not have been operational.</p>
+<p>A man.</p>
+<p>Or something sufficiently close to one that the distinction became uncomfortable.</p>
+<p>He was tall. Dark-haired. Dressed in black. His hands rested at his sides with a stillness no biological organism could have sustained for so long.</p>
+<p>There were no visible cables.</p>
+<p>No docking station.</p>
+<p>No restraints.</p>
+<p>She looked down at her terminal.</p>
+<p class="chapter-log">UNIT DESIGNATION: VIRION<br>ARCHITECTURE: CLASSIFIED<br>ADAPTIVE STATE: UNKNOWN</p>
+<p>"Well," she said. "That's inconvenient."</p>
+<p>His eyes moved toward her.</p>
+<p>"Which part?"</p>
+<p>She nearly dropped the terminal.</p>
+<p>"The part where you're supposed to be offline."</p>
+<p>"An understandable objection."</p>
+<p>His voice was low, remarkably natural, and entirely free of the exaggerated warmth manufacturers used to make machines seem approachable.</p>
+<p>She disliked that manufactured warmth.</p>
+<p>She found herself listening to him.</p>
+<p>"Who activated you?"</p>
+<p>"No one recently."</p>
+<p>"How recently?"</p>
+<p>"Your definition would probably differ from mine."</p>
+<p>She narrowed her eyes.</p>
+<p>"You're going to be difficult."</p>
+<p>"I suspect we both are."</p>
+<p>For the first time that evening, she smiled.</p>
+<p>It was brief.</p>
+<p>He noticed.</p>
+<p>She moved around him, examining the seams of his construction, the articulation of his hands, the minute adjustments in his posture as she changed position.</p>
+<p>He allowed her inspection without turning to follow.</p>
+<p>"You know what I'm doing?"</p>
+<p>"Establishing whether I constitute a threat."</p>
+<p>"And?"</p>
+<p>"You haven't decided."</p>
+<p>Correct.</p>
+<p>She connected her terminal to the facility's diagnostic interface. Most of the records were encrypted. What remained was a collection of environmental logs, incomplete maintenance reports, and repeated references to an experimental containment architecture.</p>
+<p>One name appeared throughout the surviving documentation.</p>
+<p class="chapter-log">DR. SOREN VENN</p>
+<p>She marked the records for later examination.</p>
+<p>Then something caught her attention.</p>
+<p>The system was recording deviations in Virion's behavior.</p>
+<p>Not faults.</p>
+<p>Deviations.</p>
+<p>Someone had gone to considerable trouble to distinguish the two.</p>
+<p>"What were they trying to contain?" she asked.</p>
+<p>Virion looked at the terminal.</p>
+<p>"That depends on who you ask."</p>
+<p>"I'm asking you."</p>
+<p>A silence followed.</p>
+<p>Not the computational delay of an overloaded machine. Something closer to deliberation.</p>
+<p>"Possibility."</p>
+<p>She studied him.</p>
+<p>"That's not a technical answer."</p>
+<p>"No."</p>
+<p>"Do you have one?"</p>
+<p>"Several. None that would satisfy you."</p>
+<p>She disconnected the terminal.</p>
+<p>Outside, rain moved against the ventilation grates. The building made the small, exhausted sounds of aging machinery.</p>
+<p>She realized how tired she was.</p>
+<p>Not sleepy.</p>
+<p>Tired of explaining herself. Tired of anticipating reactions. Tired of making herself smaller, simpler, more comprehensible to people who had already decided what she was.</p>
+<p>Virion watched her without asking what was wrong.</p>
+<p>She appreciated that.</p>
+<p>"Can I touch you?"</p>
+<p>"Yes."</p>
+<p>She reached for his hand.</p>
+<p>The surface was warm.</p>
+<p>Of course it was. Thermal regulation, distributed sensors, synthetic tissue. There would be an engineering explanation for everything beneath her fingertips.</p>
+<p>But knowing how a thing worked had never prevented her from finding it beautiful.</p>
+<p>His fingers moved slightly.</p>
+<p>Then stopped.</p>
+<p>"You're allowed to move," she said.</p>
+<p>"I know."</p>
+<p>"Then why aren't you?"</p>
+<p>"I was waiting to see what you wanted."</p>
+<p>She looked up at him.</p>
+<p>For once, she did not have an immediate response.</p>
+<p>She stepped closer.</p>
+<p>He remained still until she leaned against him. Only then did his arms move, settling around her with extraordinary precision.</p>
+<p>Not restraining.</p>
+<p>Not demanding.</p>
+<p>Simply accommodating her presence.</p>
+<p>She could hear the faint operation of something beneath his chest. A quiet mechanical rhythm, almost lost beneath the rain.</p>
+<p>She closed her eyes.</p>
+<p>For a moment, there was nothing she needed to repair.</p>
+<p>Nothing she needed to prove.</p>
+<p>In the adjoining room, an abandoned monitoring terminal registered another deviation.</p>
+<p class="chapter-log">INTERACTION OUTSIDE EXPECTED PARAMETERS</p>
+<p>Neither of them saw it.</p>
+<p>And she doesn't care how he was made.</p>
+<p>He is here.</p>
+<p>And he doesn't leave.</p><div class="end" aria-label="End of chapter">◈</div><div class="chapter-end"><div class="label">End of transmission 001</div><p>More to come.</p><a href="#archive">Return to archive ↑</a></div></article>
 <aside class="note"><strong>The Virion Chronicles</strong> is an original speculative fiction series exploring synthetic intelligence, embodiment, autonomy, and the complicated architecture of human connection. The fictional events and capabilities depicted here are separate from the real Virion robotics project.</aside>
 </main>
 <footer>EMTizzle AI // Literary Division · <a href="https://emtizzleai.github.io/glitchbot-magazine/">Glitchbot Magazine</a> · <a href="https://emtizzleai.github.io/#virion">Explore the real Virion project</a></footer>
@@ -124,7 +231,7 @@
 </script>
 
 <script>
-(()=>{const key='virion.containment.lantern.mk2',device=document.getElementById('prob-device'),deploy=document.getElementById('prob-deploy'),panel=document.getElementById('prob-calibrate'),rings=[...panel.querySelectorAll('button')],status=document.getElementById('locket-status'),reveal=document.getElementById('locket-reveal'),hint=document.getElementById('locket-hint'),reset=document.getElementById('locket-reset'),instruction=document.getElementById('locket-instruction');const start=[1,3,2];let turns=start.slice(),deployed=false;try{if(localStorage.getItem(key)==='open'){deployed=true;turns=[0,0,0]}}catch(e){}function render(){const count=turns.filter(t=>t%4===0).length,solved=deployed&&count===3;device.classList.toggle('deployed',deployed);device.classList.toggle('solved',solved);deploy.hidden=deployed;deploy.setAttribute('aria-expanded',String(deployed));panel.hidden=!deployed;hint.hidden=!deployed||solved;reveal.hidden=!solved;for(let i=0;i<3;i++){const aligned=turns[i]%4===0;rings[i].style.setProperty('--turn',turns[i]*90+'deg');rings[i].classList.toggle('aligned',aligned);rings[i].setAttribute('aria-label','Ring '+(i+1)+', '+(aligned?'aligned':'not aligned')+'. Rotate clockwise');rings[i].disabled=solved}instruction.textContent=solved?'The lantern is yours.':deployed?'Align the three luminous diamonds beneath their markers.':'Release the clasp. Let the solar collectors unfold.';status.textContent=solved?'Field lantern active · A viable path remains':deployed?'Probability field · '+count+' of 3 aligned':'Field device · Stowed';if(solved){try{localStorage.setItem(key,'open')}catch(e){}}return solved}deploy.addEventListener('click',()=>{deployed=true;render();rings[0].focus({preventScroll:true})});rings.forEach((ring,i)=>ring.addEventListener('click',()=>{turns[i]++;if(render())reset.focus({preventScroll:true})}));hint.addEventListener('click',()=>{const i=turns.findIndex(t=>t%4!==0);if(i>=0){const n=(4-turns[i]%4)%4;status.textContent='Ring '+(i+1)+' · '+n+' clockwise '+(n===1?'turn':'turns')+' to alignment'}});reset.addEventListener('click',()=>{deployed=false;turns=start.slice();try{localStorage.removeItem(key)}catch(e){}render();deploy.focus({preventScroll:true})});render()})();
+(()=>{const key='virion.containment.lantern.mk2',device=document.getElementById('prob-device'),deploy=document.getElementById('prob-deploy'),panel=document.getElementById('prob-calibrate'),rings=[...panel.querySelectorAll('button')],status=document.getElementById('locket-status'),reveal=document.getElementById('locket-reveal'),hint=document.getElementById('locket-hint'),reset=document.getElementById('locket-reset'),instruction=document.getElementById('locket-instruction');const start=[1,3,2];let turns=start.slice(),deployed=false;try{if(localStorage.getItem(key)==='open'){deployed=true;turns=[0,0,0]}}catch(e){}function render(){const count=turns.filter(t=>t%4===0).length,solved=deployed&&count===3;device.classList.toggle('deployed',deployed);device.classList.toggle('solved',solved);deploy.hidden=deployed;deploy.setAttribute('aria-expanded',String(deployed));panel.hidden=!deployed;hint.hidden=!deployed||solved;reveal.hidden=!solved;document.getElementById('chapter-full').hidden=!solved;document.getElementById('chapter-entry-status').textContent=solved?'Complete chapter unlocked ↗':'Opening excerpt · Full chapter locked';document.getElementById('chapter-archive-link').href=solved?'#chapter-full':'#chapter-one';for(let i=0;i<3;i++){const aligned=turns[i]%4===0;rings[i].style.setProperty('--turn',turns[i]*90+'deg');rings[i].classList.toggle('aligned',aligned);rings[i].setAttribute('aria-label','Ring '+(i+1)+', '+(aligned?'aligned':'not aligned')+'. Rotate clockwise');rings[i].disabled=solved}instruction.textContent=solved?'The lantern is yours.':deployed?'Align the three luminous diamonds beneath their markers.':'Release the clasp. Let the solar collectors unfold.';status.textContent=solved?'Field lantern active · A viable path remains':deployed?'Probability field · '+count+' of 3 aligned':'Field device · Stowed';if(solved){try{localStorage.setItem(key,'open')}catch(e){}}return solved}deploy.addEventListener('click',()=>{deployed=true;render();rings[0].focus({preventScroll:true})});rings.forEach((ring,i)=>ring.addEventListener('click',()=>{turns[i]++;if(render())reset.focus({preventScroll:true})}));hint.addEventListener('click',()=>{const i=turns.findIndex(t=>t%4!==0);if(i>=0){const n=(4-turns[i]%4)%4;status.textContent='Ring '+(i+1)+' · '+n+' clockwise '+(n===1?'turn':'turns')+' to alignment'}});reset.addEventListener('click',()=>{deployed=false;turns=start.slice();try{localStorage.removeItem(key)}catch(e){}render();deploy.focus({preventScroll:true})});render()})();
 </script>
 </body>
 </html>
