@@ -40,6 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Private studio. Sign in as goblin.</p>",True)
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
+        if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
+        if parsed.path=="/connection": return self.connection()
+        if parsed.path=="/mockup": return self.mockup_status(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/studio": return self.studio(urllib.parse.parse_qs(parsed.query))
         if parsed.path!="/": return self.reply(404,"<p>Not found.</p>")
         q=urllib.parse.parse_qs(parsed.query)
@@ -62,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         stores=stores_data.get("result",[])
         if not isinstance(stores,list): stores=[]
         if not store and stores: store=str(stores[0].get("id",""))
-        body="<div class=nav><a class=button href='/studio?store="+esc(store)+"'>👹 Daily Drop / Studio</a></div><h2>Catalog radar</h2><form method=get><select name=store><option value=''>Token default store</option>"
+        body="<div class=nav><a class=button href='/studio?store="+esc(store)+"'>👹 Daily Drop / Studio</a><a class=button href='/templates'>Art templates</a><a href='/connection'>Connection check</a></div><h2>Catalog radar</h2><form method=get><select name=store><option value=''>Token default store</option>"
         for s in stores:
             sid=str(s.get("id",""))
             body+="<option value='"+esc(sid)+"'"+(" selected" if sid==store else "")+">"+esc(s.get("name") or sid)+"</option>"
@@ -138,13 +141,14 @@ class Handler(BaseHTTPRequestHandler):
                 price=price.quantize(Decimal("0.01"))
                 if price<cost: raise ValueError()
             except Exception: return fail("Enter a price at or above the blank cost, up to 1000.")
-            plan={"store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
+            plan={"target":int(target),"store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
             raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
             sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
             b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
             image=art.get("preview_url") or art.get("thumbnail_url") or ""
             if image.startswith("https://"): b+="<img style='max-width:100%;max-height:300px' src='"+esc(image)+"' alt='Source artwork'>"
             b+="<p>Original art only, not a fitted mockup. Check cropping, resolution, placement and rights. Creation adds a synced product to a compatible Printful API store, not necessarily a private draft or public listing.</p>"
+            b+="<h2>Listing copy</h2><p>"+esc(name)+" — original EMTizzle AI artwork on "+esc(variant["name"])+". A little glitchcore for everyday life. Review the actual mockup and product specifications before listing.</p><form method=post action='/studio/mockup'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Generate Printful mockup</button></form>"
             b+="<form method=post action='/studio/create'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><label><input type=checkbox name=approve value=yes required> I approve this exact product and price.</label><button>Create in Printful</button></form></div>"
             return self.reply(200,b)
         b+="<h2>Remix workbench</h2><p>One variant per proposal. Select an original print file, not a product thumbnail.</p><div class=grid>"
@@ -161,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
         b+="</select></label><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
-        if self.path!="/studio/create": return self.reply(404,"<p>Not found.</p>")
+        if self.path not in ("/studio/create","/studio/mockup"): return self.reply(404,"<p>Not found.</p>")
         if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
@@ -169,13 +173,14 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get("Content-Length","0"))
             if length<1 or length>16000: raise ValueError()
             q=urllib.parse.parse_qs(self.rfile.read(length).decode())
-            if q.get("approve",[""])[0]!="yes": raise ValueError()
+            if self.path=="/studio/create" and q.get("approve",[""])[0]!="yes": raise ValueError()
             raw,sig=q["plan"][0].split(".",1)
             expected=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig,expected): raise ValueError()
             plan=json.loads(base64.urlsafe_b64decode(raw))
             if plan["exp"]<time.time(): raise ValueError()
         except Exception: return self.reply(400,"<p>Approval missing or expired. Review the proposal again.</p><a href='/studio'>Studio</a>")
+        if self.path=="/studio/mockup": return self.start_mockup(plan)
         store=plan["store"]
         key="mg-"+hashlib.sha256((store+":"+str(plan["art"])+":"+str(plan["variant"])+":"+plan["placement"]).encode()).hexdigest()[:20]
         with CREATE_LOCK:
@@ -187,5 +192,86 @@ class Handler(BaseHTTPRequestHandler):
         if error: return self.reply(502,"<p>Creation not confirmed: "+esc(error)+"</p><p>Check catalog before retrying. The token may require sync_products scope and a compatible API store.</p><a href='/studio'>Studio</a>")
         return self.reply(200,"<h2>PRODUCT CREATED</h2><p>"+esc(plan["name"])+" · Printful ID "+esc(result.get("result",{}).get("id"))+"</p><p>No order placed. Verify storefront status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
 
+
+    def connection(self):
+        data,error=pf("/oauth/scopes")
+        b="<div class=nav><a href='/'>← Catalog</a></div><h2>Connection diagnostics</h2>"
+        if error: return self.reply(200,b+"<p>"+esc(error)+"</p>")
+        for scope in data.get("result",{}).get("scopes",[]):
+            b+="<p>"+esc(scope.get("display_name"))+" · "+esc(scope.get("scope"))+"</p>"
+        b+="<p>Only use product and file permissions needed by the studio. No orders or payment permissions are needed.</p>"
+        return self.reply(200,b)
+    def templates(self,q):
+        try: offset=max(0,min(10000,int(q.get("offset",["0"])[0])))
+        except ValueError: offset=0
+        data,error=pf("/product-templates?"+urllib.parse.urlencode({"limit":30,"offset":offset}))
+        b="<div class=nav><a href='/'>← Catalog</a></div><h2>Printful template archive</h2><p>Templates are separate from synced products. This view is read-only.</p>"
+        if error: return self.reply(200,b+"<p>"+esc(error)+"</p>")
+        items=data.get("result",{}).get("items",[])
+        total=data.get("paging",{}).get("total",len(items))
+        b+="<p>"+esc(total)+" templates reported</p><div class=grid>"
+        for t in items:
+            image=t.get("mockup_file_url") or ""
+            b+="<article class=card>"+("<img loading=lazy src='"+esc(image)+"' alt='Template preview'>" if image.startswith("https://") else "")+"<h3>"+esc(t.get("title"))+"</h3><p>Template "+esc(t.get("id"))+" · "+esc(len(t.get("available_variant_ids",[])))+" variants</p></article>"
+        b+="</div><div class=nav>"
+        if offset: b+="<a class=button href='/templates?offset="+str(max(0,offset-30))+"'>Previous</a>"
+        if offset+len(items)<total and items: b+="<a class=button href='/templates?offset="+str(offset+30)+"'>Next</a>"
+        return self.reply(200,b+"</div>")
+    def start_mockup(self,plan):
+        store=plan["store"]
+        b="<div class=nav><a href='/studio?store="+esc(store)+"'>← Studio</a></div><h2>Mockup generator</h2>"
+        data,error=pf("/files/"+str(plan["art"]),store)
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
+        art=data.get("result",{})
+        url=art.get("url") or ""
+        if not url.startswith("https://") or art.get("status")!="ok": return self.reply(400,b+"<p>Printful did not expose a usable original HTTPS print-file URL. A thumbnail is not a substitute. Use Printful's editor for this file.</p>")
+        data,error=pf("/mockup-generator/printfiles/"+str(plan["target"]),store)
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
+        info=data.get("result",{})
+        mapping=next((m for m in info.get("variant_printfiles",[]) if str(m.get("variant_id"))==str(plan["variant"])),{})
+        placements=mapping.get("placements",{})
+        placement=plan["placement"]
+        if placement not in placements and placement=="default" and "front" in placements: placement="front"
+        if placement not in placements: return self.reply(400,b+"<p>No matching print area for this variant.</p>")
+        dims=next((d for d in info.get("printfiles",[]) if str(d.get("printfile_id"))==str(placements[placement])),{})
+        try:
+            aw,ah=int(dims["width"]),int(dims["height"])
+            w,h=int(art["width"]),int(art["height"])
+            if min(aw,ah,w,h)<=0: raise ValueError()
+            scale=min(aw/w,ah/h)
+            pw,ph=max(1,round(w*scale)),max(1,round(h*scale))
+        except Exception: return self.reply(400,b+"<p>Print area or art dimensions unavailable.</p>")
+        position={"area_width":aw,"area_height":ah,"width":pw,"height":ph,"top":(ah-ph)//2,"left":(aw-pw)//2}
+        payload={"variant_ids":[plan["variant"]],"format":"jpg","width":1000,"files":[{"placement":placement,"image_url":url,"position":position}]}
+        data,error=pf("/mockup-generator/create-task/"+str(plan["target"]),store,payload)
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
+        task=data.get("result",{}).get("task_key")
+        if not task: return self.reply(502,b+"<p>Printful did not return a mockup task.</p>")
+        ticket={"store":store,"task":task,"ready":int(time.time())+10,"exp":int(time.time())+86400}
+        raw=base64.urlsafe_b64encode(json.dumps(ticket).encode()).decode()
+        sig=hmac.new(PASSWORD.encode(),("mockup:"+raw).encode(),hashlib.sha256).hexdigest()
+        link="/mockup?"+urllib.parse.urlencode({"ticket":raw+"."+sig})
+        return self.reply(200,b+"<p>Printful accepted the mockup request. Check its status when ready. Mockup links are temporary; save the image if you want to keep it.</p><a class=button href='"+esc(link)+"'>Check mockup</a><p>Preview uses centered fit; product creation does not yet send identical positioning, so confirm the final placement in Printful.</p>")
+    def mockup_status(self,q):
+        b="<div class=nav><a href='/studio'>← Studio</a></div><h2>Mockup results</h2>"
+        try:
+            raw,sig=q["ticket"][0].split(".",1)
+            expected=hmac.new(PASSWORD.encode(),("mockup:"+raw).encode(),hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig,expected): raise ValueError()
+            ticket=json.loads(base64.urlsafe_b64decode(raw))
+            if ticket["exp"]<time.time(): raise ValueError()
+        except Exception: return self.reply(400,b+"<p>Invalid or expired mockup ticket.</p>")
+        retry="<a class=button href='"+esc(self.path)+"'>Check again</a>"
+        if ticket["ready"]>time.time(): return self.reply(200,b+"<p>Printful requires at least 10 seconds before the first check.</p>"+retry)
+        data,error=pf("/mockup-generator/task?"+urllib.parse.urlencode({"task_key":ticket["task"]}),ticket["store"])
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>"+retry)
+        result=data.get("result",{})
+        status=result.get("status")
+        if status!="completed": return self.reply(200,b+"<p>Status: "+esc(status)+" · "+esc(result.get("error"))+"</p>"+retry)
+        b+="<p>Temporary mockups from Printful. Long-press an image to save it.</p><div class=grid>"
+        for m in result.get("mockups",[]):
+            for url in [m.get("mockup_url")]+[e.get("url") for e in m.get("extra",[])]:
+                if isinstance(url,str) and url.startswith("https://"): b+="<article class=card><a href='"+esc(url)+"'><img src='"+esc(url)+"' alt='Printful product mockup'></a></article>"
+        return self.reply(200,b+"</div>")
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
