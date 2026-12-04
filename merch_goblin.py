@@ -53,6 +53,27 @@ def connected_stores():
         if str(x["id"])==SOURCE_STORE: merged[SOURCE_STORE]=x
     return {"result":list(merged.values())}, err or old_err
 
+def preview_candidates(result):
+    variants=result.get("sync_variants",[])
+    photos=[]; artwork=[]
+    for v in variants:
+        for f in v.get("files",[]):
+            typ=str(f.get("type","")).lower()
+            if f.get("status") not in (None,"ok"): continue
+            u=f.get("preview_url") or f.get("thumbnail_url")
+            if not isinstance(u,str) or not u.startswith("https://"): continue
+            if typ in ("preview","mockup"): photos.append(u)
+            elif typ in ("front","default","back"): artwork.append(u)
+    return photos,artwork
+
+def catalog_preview(result,thumb=""):
+    photos,artwork=preview_candidates(result)
+    # Printful-generated product mockup, if supplied; otherwise the saved print file.
+    if photos: return "<img loading=lazy alt='Printful product mockup' src='"+esc(photos[0])+"'><small>PRODUCT MOCKUP</small>"
+    if artwork: return "<img loading=lazy alt='Saved print artwork' src='"+esc(artwork[0])+"'><small>ARTWORK PREVIEW · NOT A FITTED MOCKUP</small>"
+    if thumb.startswith("https://"): return "<img loading=lazy alt='Product image unavailable' src='"+esc(thumb)+"'>"
+    return "<div class=notice>No preview available yet.</div>"
+
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
     *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
@@ -95,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","same-origin")
-        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-src 'self'; frame-ancestors 'self'")
         if auth: self.send_header("WWW-Authenticate",'Basic realm="Merch Goblin", charset="UTF-8"')
         self.end_headers()
         self.wfile.write(page(body).encode())
@@ -128,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Private studio. Sign in as goblin.</p>",True)
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
+        if parsed.path=="/catalog-preview": return self.catalog_preview_frame(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/connection": return self.connection_diagnostics()
         if parsed.path=="/mockup": return self.mockup_status(urllib.parse.parse_qs(parsed.query))
@@ -148,7 +170,9 @@ class Handler(BaseHTTPRequestHandler):
             product=result.get("sync_product",{})
             body="<div class=nav><a href='"+esc(url(store=store))+"'>← Catalog</a></div><h2>"+esc(product.get("name"))+"</h2><table><tr><th>Variant</th><th>Retail price</th></tr>"
             for v in result.get("sync_variants",[]): body+="<tr><td>"+esc(v.get("name"))+"</td><td>"+esc(v.get("currency"))+" "+esc(v.get("retail_price") or "Not set")+"</td></tr>"
-            return self.reply(200,body+"</table>")
+            body+="</table><div class=card style='max-width:420px;margin-top:18px'>"+catalog_preview(result,product.get("thumbnail_url") or "")+"</div>"
+            return self.reply(200,body)
+
         stores_data,stores_error=connected_stores()
         stores=stores_data.get("result",[])
         if not isinstance(stores,list): stores=[]
@@ -164,9 +188,13 @@ class Handler(BaseHTTPRequestHandler):
         products=data.get("result",[])
         total=data.get("paging",{}).get("total",len(products))
         body+="<p>"+esc(total)+" products reported · page "+str(offset//30+1)+"</p><div class=grid>"
+        native=any(str(x.get("id"))==store and str(x.get("type","")).lower() in ("native","api","manual") for x in stores)
         for p in products:
             thumb=p.get("thumbnail_url") or ""
-            img="<img loading=lazy alt='' src='"+esc(thumb)+"'>" if thumb.startswith("https://") else ""
+            if native or str(p.get("external_id") or "").startswith("mg-"):
+                link="/catalog-preview?"+urllib.parse.urlencode({"store":store,"product":p["id"]})
+                img="<iframe loading=lazy title='Product preview' src='"+esc(link)+"' style='border:0;width:100%;height:260px;border-radius:9px'></iframe>"
+            else: img=catalog_preview({},thumb)
             body+="<article class=card>"+img+"<h3>"+esc(p.get("name"))+"</h3><p>"+esc(p.get("synced"))+" synced / "+esc(p.get("variants"))+" variants</p><a href='"+esc(url(store=store,product=p.get("id")))+"'>View variants</a></article>"
         body+="</div><div class=nav>"
         if offset: body+="<a class=button href='"+esc(url(store=store,offset=max(0,offset-30)))+"'>Previous</a>"
@@ -174,6 +202,23 @@ class Handler(BaseHTTPRequestHandler):
         if not products: body+="<p>No synced products on this page. Printful product templates may not be exposed here.</p>"
         return self.reply(200,body+"</div>")
 
+    def catalog_preview_frame(self,q):
+        store=q.get("store",[""])[0]; pid=q.get("product",[""])[0]
+        if not store.isdigit() or not pid.isdigit(): return self.reply(400,"<p>Invalid preview.</p>")
+        data,error=pf("/sync/products/"+pid,store)
+        result=data.get("result",{})
+        if error: return self.reply(200,"<p>Preview unavailable.</p>")
+        p=result.get("sync_product",{})
+        body=catalog_preview(result,"")
+        doc="<!doctype html><html><meta name=viewport content='width=device-width,initial-scale=1'><style>body{margin:0;background:#21162d;color:#d2c5e1;font:12px system-ui;text-align:center}img{width:100%;height:225px;object-fit:contain;display:block}small{display:block;padding:6px}</style>"+body+"</html>"
+        self.send_response(200)
+        self.send_header("Content-Type","text/html; charset=utf-8")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Security-Policy","default-src 'none'; img-src https:; style-src 'unsafe-inline'; frame-ancestors 'self'")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.end_headers()
+        self.wfile.write(doc.encode())
     def studio(self,q):
         def get(k,default=""): return q.get(k,[default])[0]
         def fail(msg): return self.reply(400,"<div class=notice>"+esc(msg)+"</div><a href='/studio'>Back to Studio</a>")
