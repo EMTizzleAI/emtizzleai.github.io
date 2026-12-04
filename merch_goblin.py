@@ -29,10 +29,13 @@ def page(body):
 CREATE_LOCK=threading.Lock()
 UPLOAD_LOCK=threading.Lock()
 TEMP_ART={}
+APPROVAL_PLANS={}
 def prune_art():
     now=time.time()
     for key in list(TEMP_ART):
         if TEMP_ART[key][0]<now: del TEMP_ART[key]
+    for key in list(APPROVAL_PLANS):
+        if APPROVAL_PLANS[key]["expires"]<now: del APPROVAL_PLANS[key]
 def image_info(data):
     if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data)>33 and data[12:16]==b"IHDR":
         w,h=struct.unpack(">II",data[16:24])
@@ -219,11 +222,12 @@ class Handler(BaseHTTPRequestHandler):
         b+="</select></label><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
-        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload"): return self.reply(404,"<p>Not found.</p>")
+        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload","/studio/approve-preview"): return self.reply(404,"<p>Not found.</p>")
         if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
         if self.path=="/studio/mockup-upload": return self.upload_mockup()
+        if self.path=="/studio/approve-preview": return self.approve_preview()
         try:
             length=int(self.headers.get("Content-Length","0"))
             if length<1 or length>16000: raise ValueError()
@@ -313,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
         b="<div class=nav><a href='/studio?store="+esc(store)+"'>← Studio</a></div><h2>Mockup generator</h2>"
         if uploaded:
             art=uploaded
-            b+="<p>Preview uses the file you uploaded, not necessarily the file stored in your existing product. Product creation still uses the original selected Printful file ID.</p>"
+            b+="<p>Preview uses your uploaded original. Approving the finished preview will save that exact image to Printful before creating the product.</p>"
         else:
             data,error=pf("/files/"+str(plan["art"]),store)
             art=data.get("result",{})
@@ -321,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
                 plan=dict(plan,exp=int(time.time())+1800)
                 raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
                 sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
-                b+="<div class=notice><h2>Upload original artwork</h2><p>Printful did not supply a usable source URL. Choose the original PNG or JPEG from your phone (up to 10 MB). Do not upload a product thumbnail. This generates a preview only; the existing product file is unchanged.</p>"
+                b+="<div class=notice><h2>Upload original artwork</h2><p>Printful did not supply a usable source URL. Choose the original PNG or JPEG from your phone (up to 10 MB). Do not upload a product thumbnail. After reviewing the preview, you can approve creation of a new product using this exact file. Your existing product is unchanged.</p>"
                 b+="<form method=post action='/studio/mockup-upload' enctype='multipart/form-data'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input type=file name=image accept='image/png,image/jpeg' required><label><input type=checkbox name=consent value=yes required> Allow Printful to fetch this image through a temporary, unguessable link (up to 30 minutes).</label><button>Upload art and generate mockup</button></form><p>The image is held in temporary server memory, not added to GitHub or a public gallery. Printful may retain its own copy according to its policies.</p></div>"
                 return self.reply(200,b)
         url=art.get("url") or ""
@@ -347,11 +351,17 @@ class Handler(BaseHTTPRequestHandler):
         if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
         task=data.get("result",{}).get("task_key")
         if not task: return self.reply(502,b+"<p>Printful did not return a mockup task.</p>")
-        ticket={"store":store,"task":task,"ready":int(time.time())+10,"exp":int(time.time())+86400}
+        approval_key=secrets.token_urlsafe(32)
+        with UPLOAD_LOCK:
+            prune_art()
+            if len(APPROVAL_PLANS)<100:
+                APPROVAL_PLANS[approval_key]={"expires":time.time()+1750,"plan":dict(plan),"task":task,"url":url if uploaded else None,"position":position,"placement":placement,"file_id":None if uploaded else int(plan["art"])}
+            else: approval_key=""
+        ticket={"store":store,"task":task,"ready":int(time.time())+10,"exp":int(time.time())+86400,"approval":approval_key}
         raw=base64.urlsafe_b64encode(json.dumps(ticket).encode()).decode()
         sig=hmac.new(PASSWORD.encode(),("mockup:"+raw).encode(),hashlib.sha256).hexdigest()
         link="/mockup?"+urllib.parse.urlencode({"ticket":raw+"."+sig})
-        return self.reply(200,b+"<p>Printful accepted the mockup request. Check its status when ready. Mockup links are temporary; save the image if you want to keep it.</p><a class=button href='"+esc(link)+"'>Check mockup</a><p>Preview uses centered fit; product creation does not yet send identical positioning, so confirm the final placement in Printful.</p>")
+        return self.reply(200,b+"<p>Printful accepted the mockup request. Check its status when ready. Mockup links are temporary; save the image if you want to keep it.</p><a class=button href='"+esc(link)+"'>Check mockup</a><p>Review the finished mockup before approving creation of the product.</p>")
     def mockup_status(self,q):
         b="<div class=nav><a href='/studio'>← Studio</a></div><h2>Mockup results</h2>"
         try:
@@ -372,6 +382,62 @@ class Handler(BaseHTTPRequestHandler):
         for m in result.get("mockups",[]):
             for url in [m.get("mockup_url")]+[e.get("url") for e in m.get("extra",[])]:
                 if isinstance(url,str) and url.startswith("https://"): b+="<article class=card><a href='"+esc(url)+"'><img src='"+esc(url)+"' alt='Printful product mockup'></a></article>"
-        return self.reply(200,b+"</div>")
+        b+="</div>"
+        with UPLOAD_LOCK:
+            prune_art()
+            entry=APPROVAL_PLANS.get(ticket.get("approval",""))
+        if entry and entry["task"]==ticket["task"] and entry["plan"]["store"]==ticket["store"]:
+            p=entry["plan"]
+            b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · Variant "+esc(p["variant"])+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates one product variant in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><button name=approve value=yes>OK — Create this product</button></form></div>"
+        else: b+="<p>This preview predates the approval workflow or its session expired. Generate a new preview to enable creation.</p>"
+        return self.reply(200,b)
+    def approve_preview(self):
+        b="<div class=nav><a href='/studio'>← Studio</a></div><h2>Product approval</h2>"
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=4096: raise ValueError()
+            q=urllib.parse.parse_qs(self.rfile.read(n).decode())
+            key=q["approval"][0]
+            if q.get("approve",[""])[0]!="yes": raise ValueError()
+            origin=self.headers.get("Origin")
+            if origin and origin!="https://merch-goblin.onrender.com": raise ValueError()
+        except Exception: return self.reply(400,b+"<p>Invalid approval.</p>")
+        with CREATE_LOCK:
+            with UPLOAD_LOCK:
+                prune_art()
+                entry=APPROVAL_PLANS.get(key)
+            if not entry: return self.reply(400,b+"<p>Approval session expired. Generate a fresh mockup.</p>")
+            p=entry["plan"]; store=p["store"]
+            retry="<form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(key)+"'><button name=approve value=yes>Check and finish approved product</button></form>"
+            if entry.get("created"):
+                return self.reply(200,b+"<p>Already created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
+            task_data,err=pf("/mockup-generator/task?"+urllib.parse.urlencode({"task_key":entry["task"]}),store)
+            if err or task_data.get("result",{}).get("status")!="completed": return self.reply(400,b+"<p>Mockup completion could not be verified. No product created.</p>"+retry)
+            if not entry["file_id"]:
+                if not entry["url"]: return self.reply(400,b+"<p>Missing original artwork.</p>")
+                file_data,err=pf("/files",store,{"url":entry["url"],"visible":True})
+                if err: return self.reply(502,b+"<p>Artwork save not confirmed: "+esc(err)+"</p>"+retry)
+                entry["file_id"]=file_data.get("result",{}).get("id")
+                if not entry["file_id"]: return self.reply(502,b+"<p>Printful did not return a file ID.</p>"+retry)
+            file_data,err=pf("/files/"+str(entry["file_id"]),store)
+            if err: return self.reply(502,b+"<p>Artwork verification failed: "+esc(err)+"</p>"+retry)
+            file=file_data.get("result",{})
+            if file.get("status")=="waiting": return self.reply(200,b+"<p>Printful is processing the saved artwork. No product has been created yet.</p>"+retry)
+            if file.get("status")!="ok": return self.reply(400,b+"<p>Printful could not validate the saved artwork. No product was created.</p>")
+            identity=str(file.get("hash") or entry["file_id"])
+            external="mg-"+hashlib.sha256((store+":"+identity+":"+str(p["variant"])+":"+entry["placement"]).encode()).hexdigest()[:20]
+            existing,err=pf("/store/products/@"+external,store)
+            if not err:
+                entry["created"]=existing.get("result",{}).get("sync_product",{}).get("id") or existing.get("result",{}).get("id") or "existing"
+                return self.reply(200,b+"<p>This artwork and variant already exist. No duplicate created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
+            if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying.</p>"+retry)
+            payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":p["variant"],"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]}]}
+            result,err=pf("/store/products",store,payload)
+            if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Some store types cannot create products through this API.</p>"+retry)
+            pid=result.get("result",{}).get("id")
+            if not pid: return self.reply(502,b+"<p>Printful did not return a product ID. Check your catalog before retrying.</p>"+retry)
+            entry["created"]=pid
+        return self.reply(200,b+"<h2>PRODUCT CREATED 👹</h2><p>"+esc(p["name"])+" · Printful product "+esc(pid)+" · Artwork file "+esc(entry["file_id"])+"</p><p>No order placed. Check final print placement and public listing status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
+
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
