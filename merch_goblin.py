@@ -2,6 +2,9 @@ import os, json, base64, hmac, html, urllib.request, urllib.parse, urllib.error,
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from decimal import Decimal
+import secrets, struct, re
+from email.parser import BytesParser
+from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TOKEN = os.getenv("PRINTFUL_API_TOKEN", "")
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
@@ -24,6 +27,33 @@ def page(body):
     *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
     </style><main><header><small>EMTIZZLE AI // GOBLIN HQ</small><h1>MERCH GOBLIN</h1><p>👹 Your mobile merchandise command center.</p><span class="tag">STUDIO MODE · HUMAN CONTROLLED</span></header>"""+body+"""<footer>NO ORDERS OR PAYMENTS · PRODUCT CREATION REQUIRES APPROVAL</footer></main></html>"""
 CREATE_LOCK=threading.Lock()
+UPLOAD_LOCK=threading.Lock()
+TEMP_ART={}
+def prune_art():
+    now=time.time()
+    for key in list(TEMP_ART):
+        if TEMP_ART[key][0]<now: del TEMP_ART[key]
+def image_info(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data)>33 and data[12:16]==b"IHDR":
+        w,h=struct.unpack(">II",data[16:24])
+        return "image/png",w,h
+    if data.startswith(b"\xff\xd8"):
+        i=2
+        while i+4<len(data):
+            if data[i]!=255: break
+            while i<len(data) and data[i]==255: i+=1
+            if i>=len(data): break
+            marker=data[i]; i+=1
+            if marker in (0xd9,0xda): break
+            if marker==1 or 0xd0<=marker<=0xd7: continue
+            if i+2>len(data): break
+            n=int.from_bytes(data[i:i+2],"big")
+            if n<2 or i+n>len(data): break
+            if marker in (0xc0,0xc1,0xc2,0xc3) and n>=8:
+                h,w=struct.unpack(">HH",data[i+3:i+7])
+                return "image/jpeg",w,h
+            i+=n
+    raise ValueError("Unsupported image")
 class Handler(BaseHTTPRequestHandler):
     def reply(self, status, body, auth=False):
         self.send_response(status)
@@ -39,9 +69,25 @@ class Handler(BaseHTTPRequestHandler):
         try: return self.route_get()
         except (BrokenPipeError, ConnectionResetError): return
         except Exception as e:
-            print("GET route failure:", urllib.parse.urlsplit(self.path).path, type(e).__name__, flush=True)
+            print("GET route failure:", type(e).__name__, flush=True)
             return self.reply(500,"<div class=notice>Studio encountered an internal error. No catalog changes were made by this request.</div><a href='/'>Return to catalog</a>")
     def route_get(self):
+        if self.path.startswith("/temp-art/"):
+            key=self.path.removeprefix("/temp-art/")
+            with UPLOAD_LOCK:
+                prune_art()
+                item=TEMP_ART.get(key)
+            if not item: return self.reply(404,"<p>Temporary art expired.</p>")
+            _,mime,data=item
+            self.send_response(200)
+            self.send_header("Content-Type",mime)
+            self.send_header("Content-Length",str(len(data)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path=="/health": return self.reply(200,"<p>Service online.</p>")
         if not PASSWORD: return self.reply(503,"<div class=notice>Studio locked. Set MERCH_GOBLIN_PASSWORD in Render.</div>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
@@ -173,10 +219,11 @@ class Handler(BaseHTTPRequestHandler):
         b+="</select></label><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
-        if self.path not in ("/studio/create","/studio/mockup"): return self.reply(404,"<p>Not found.</p>")
+        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload"): return self.reply(404,"<p>Not found.</p>")
         if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
+        if self.path=="/studio/mockup-upload": return self.upload_mockup()
         try:
             length=int(self.headers.get("Content-Length","0"))
             if length<1 or length>16000: raise ValueError()
@@ -236,14 +283,48 @@ class Handler(BaseHTTPRequestHandler):
         if offset: b+="<a class=button href='/templates?offset="+str(max(0,offset-30))+"'>Previous</a>"
         if offset+len(items)<total and items: b+="<a class=button href='/templates?offset="+str(offset+30)+"'>Next</a>"
         return self.reply(200,b+"</div>")
-    def start_mockup(self,plan):
+    def upload_mockup(self):
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            ctype=self.headers.get("Content-Type","")
+            if length<1 or length>10*1024*1024+16384 or not ctype.startswith("multipart/form-data;") or "\r" in ctype or "\n" in ctype: raise ValueError()
+            msg=BytesParser(policy=default).parsebytes(("Content-Type: "+ctype+"\r\nMIME-Version: 1.0\r\n\r\n").encode()+self.rfile.read(length))
+            fields={p.get_param("name",header="content-disposition"):p.get_payload(decode=True) for p in msg.iter_parts()}
+            if fields.get("consent")!=b"yes": raise ValueError()
+            raw,sig=fields["plan"].decode().split(".",1)
+            expected=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig,expected): raise ValueError()
+            plan=json.loads(base64.urlsafe_b64decode(raw))
+            if plan["exp"]<time.time(): raise ValueError()
+            data=fields["image"]
+            if len(data)>10*1024*1024: raise ValueError()
+            mime,w,h=image_info(data)
+            if not (0<w<=20000 and 0<h<=20000 and w*h<=100000000): raise ValueError()
+        except Exception: return self.reply(400,"<p>Upload rejected. Choose a PNG or JPEG under 10 MB and approve the temporary transfer. If your proposal expired, review it again.</p><a href='/studio'>Studio</a>")
+        key=secrets.token_urlsafe(32)
+        with UPLOAD_LOCK:
+            prune_art()
+            if sum(len(v[2]) for v in TEMP_ART.values())+len(data)>40*1024*1024: return self.reply(503,"<p>Temporary preview storage is full. Try another time.</p><a href='/studio'>Studio</a>")
+            TEMP_ART[key]=(time.time()+1800,mime,data)
+        url="https://merch-goblin.onrender.com/temp-art/"+key
+        return self.start_mockup(plan,{"url":url,"status":"ok","width":w,"height":h})
+    def start_mockup(self,plan,uploaded=None):
         store=plan["store"]
         b="<div class=nav><a href='/studio?store="+esc(store)+"'>← Studio</a></div><h2>Mockup generator</h2>"
-        data,error=pf("/files/"+str(plan["art"]),store)
-        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
-        art=data.get("result",{})
+        if uploaded:
+            art=uploaded
+            b+="<p>Preview uses the file you uploaded, not necessarily the file stored in your existing product. Product creation still uses the original selected Printful file ID.</p>"
+        else:
+            data,error=pf("/files/"+str(plan["art"]),store)
+            art=data.get("result",{})
+            if error or not str(art.get("url") or "").startswith("https://") or art.get("status")!="ok":
+                plan=dict(plan,exp=int(time.time())+1800)
+                raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
+                sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+                b+="<div class=notice><h2>Upload original artwork</h2><p>Printful did not supply a usable source URL. Choose the original PNG or JPEG from your phone (up to 10 MB). Do not upload a product thumbnail. This generates a preview only; the existing product file is unchanged.</p>"
+                b+="<form method=post action='/studio/mockup-upload' enctype='multipart/form-data'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input type=file name=image accept='image/png,image/jpeg' required><label><input type=checkbox name=consent value=yes required> Allow Printful to fetch this image through a temporary, unguessable link (up to 30 minutes).</label><button>Upload art and generate mockup</button></form><p>The image is held in temporary server memory, not added to GitHub or a public gallery. Printful may retain its own copy according to its policies.</p></div>"
+                return self.reply(200,b)
         url=art.get("url") or ""
-        if not url.startswith("https://") or art.get("status")!="ok": return self.reply(400,b+"<p>Printful did not expose a usable original HTTPS print-file URL. A thumbnail is not a substitute. Use Printful's editor for this file.</p>")
         data,error=pf("/mockup-generator/printfiles/"+str(plan["target"]),store)
         if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
         info=data.get("result",{})
