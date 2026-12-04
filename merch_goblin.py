@@ -1,13 +1,18 @@
-import os, json, base64, hmac, html, urllib.request, urllib.parse, urllib.error
+import os, json, base64, hmac, html, urllib.request, urllib.parse, urllib.error, hashlib, time, threading
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TOKEN = os.getenv("PRINTFUL_API_TOKEN", "")
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
 def esc(x): return html.escape(str(x if x is not None else ""), quote=True)
-def pf(path, store=""):
+def pf(path, store="", payload=None):
     headers = {"Authorization": "Bearer "+TOKEN, "Accept":"application/json"}
     if store: headers["X-PF-Store-Id"] = store
     try:
-        with urllib.request.urlopen(urllib.request.Request("https://api.printful.com"+path, headers=headers), timeout=15) as response:
+        if payload is not None: headers["Content-Type"]="application/json"
+        request=urllib.request.Request("https://api.printful.com"+path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+        with urllib.request.urlopen(request, timeout=18) as response:
             data=json.load(response)
             return data, ""
     except urllib.error.HTTPError as e: return {}, "Printful returned HTTP "+str(e.code)+". Check token permissions and store selection."
@@ -15,7 +20,8 @@ def pf(path, store=""):
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
     *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
-    </style><main><header><small>EMTIZZLE AI // GOBLIN HQ</small><h1>MERCH GOBLIN</h1><p>👹 Your mobile merchandise command center.</p><span class="tag">READ ONLY · HUMAN CONTROLLED</span></header>"""+body+"""<footer>NO ORDERS. NO CHARGES. NO CATALOG CHANGES.</footer></main></html>"""
+    </style><main><header><small>EMTIZZLE AI // GOBLIN HQ</small><h1>MERCH GOBLIN</h1><p>👹 Your mobile merchandise command center.</p><span class="tag">STUDIO MODE · HUMAN CONTROLLED</span></header>"""+body+"""<footer>NO ORDERS OR PAYMENTS · PRODUCT CREATION REQUIRES APPROVAL</footer></main></html>"""
+CREATE_LOCK=threading.Lock()
 class Handler(BaseHTTPRequestHandler):
     def reply(self, status, body, auth=False):
         self.send_response(status)
@@ -34,6 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Private studio. Sign in as goblin.</p>",True)
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
+        if parsed.path=="/studio": return self.studio(urllib.parse.parse_qs(parsed.query))
         if parsed.path!="/": return self.reply(404,"<p>Not found.</p>")
         q=urllib.parse.parse_qs(parsed.query)
         store=q.get("store",[""])[0]
@@ -55,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
         stores=stores_data.get("result",[])
         if not isinstance(stores,list): stores=[]
         if not store and stores: store=str(stores[0].get("id",""))
-        body="<h2>Catalog radar</h2><form method=get><select name=store><option value=''>Token default store</option>"
+        body="<div class=nav><a class=button href='/studio?store="+esc(store)+"'>👹 Daily Drop / Studio</a></div><h2>Catalog radar</h2><form method=get><select name=store><option value=''>Token default store</option>"
         for s in stores:
             sid=str(s.get("id",""))
             body+="<option value='"+esc(sid)+"'"+(" selected" if sid==store else "")+">"+esc(s.get("name") or sid)+"</option>"
@@ -75,5 +82,110 @@ class Handler(BaseHTTPRequestHandler):
         if offset+len(products)<total and products: body+="<a class=button href='"+esc(url(store=store,offset=offset+30))+"'>Next</a>"
         if not products: body+="<p>No synced products on this page. Printful product templates may not be exposed here.</p>"
         return self.reply(200,body+"</div>")
+
+    def studio(self,q):
+        def get(k,default=""): return q.get(k,[default])[0]
+        def fail(msg): return self.reply(400,"<div class=notice>"+esc(msg)+"</div><a href='/studio'>Back to Studio</a>")
+        store=get("store")
+        if store and not store.isdigit(): return fail("Invalid store.")
+        sd,_=pf("/stores")
+        stores=sd.get("result",[])
+        if not store and isinstance(stores,list) and stores: store=str(stores[0]["id"])
+        if not store: return fail("Choose a store in Catalog Radar.")
+        data,error=pf("/sync/products?limit=100",store)
+        if error: return fail(error)
+        sources=sorted([p for p in data.get("result",[]) if p.get("synced") and not str(p.get("external_id") or "").startswith("mg-")],key=lambda p:int(p["id"]))
+        data,error=pf("/products",store)
+        if error: return fail(error)
+        blanks=sorted([p for p in data.get("result",[]) if not p.get("is_discontinued") and any(k in str(p.get("type_name","")).lower() for k in ("t-shirt","hoodie","poster","sticker","mug","sweatshirt","tote")) and not any(k in str(p.get("title","")).lower() for k in ("embroidered","all-over","all over"))],key=lambda p:int(p["id"]))
+        if not sources or not blanks: return fail("No eligible sources or blanks returned.")
+        day=datetime.now(ZoneInfo("America/Los_Angeles")).date()
+        seed=day.toordinal()
+        source=get("source",str(sources[seed%len(sources)]["id"]))
+        target=get("target",str(blanks[(seed*7)%len(blanks)]["id"]))
+        selected=next((p for p in sources if str(p["id"])==source),None)
+        blank=next((p for p in blanks if str(p["id"])==target),None)
+        if not selected or not blank: return fail("Select an eligible source and blank.")
+        b="<div class=nav><a href='/?store="+esc(store)+"'>← Catalog radar</a></div><h2>DAILY DROP // "+esc(day)+"</h2><p>One fresh remix suggestion each day you open Studio. This rotates existing art and real Printful blanks, not verified sales trends.</p>"
+        b+="<form method=get action='/studio'><input type=hidden name=store value='"+esc(store)+"'><label>Artwork source<br><select name=source>"
+        for p in sources: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==source else "")+">"+esc(p["name"])+"</option>"
+        b+="</select></label><label>New blank<br><select name=target>"
+        for p in blanks: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==target else "")+">"+esc(p["title"])+"</option>"
+        b+="</select></label><button>Load remix</button></form>"
+        details,error=pf("/sync/products/"+source,store)
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
+        arts={}
+        for v in details.get("result",{}).get("sync_variants",[]):
+            for f in v.get("files",[]):
+                if f.get("id") and f.get("status")=="ok" and f.get("type") in ("default","front","back") and f.get("mime_type") in ("image/png","image/jpeg") and f.get("width") and f.get("height"):
+                    arts[str(f["id"])]=f
+        data,error=pf("/products/"+target,store)
+        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
+        info=data.get("result",{})
+        product=info.get("product",{})
+        variants=[v for v in info.get("variants",[]) if v.get("in_stock") is not False and v.get("price") is not None]
+        files=[f for f in product.get("files",[]) if f.get("id") in ("default","front")]
+        if not arts or not variants or not files: return self.reply(200,b+"<p>No reusable PNG/JPEG print art, eligible variants or simple placement for this pair. Try another combination.</p>")
+        if get("art"):
+            art=arts.get(get("art"))
+            variant=next((v for v in variants if str(v["id"])==get("variant")),None)
+            name=get("name").strip()
+            if not art or not variant or not name or len(name)>120: return fail("Choose valid art, variant and name.")
+            try:
+                price=Decimal(get("price"))
+                cost=Decimal(str(variant["price"]))
+                if not price.is_finite() or not cost.is_finite() or price<cost or price>1000 or price<=0: raise ValueError()
+                price=price.quantize(Decimal("0.01"))
+                if price<cost: raise ValueError()
+            except Exception: return fail("Enter a price at or above the blank cost, up to 1000.")
+            plan={"store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
+            raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
+            sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+            b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
+            image=art.get("preview_url") or art.get("thumbnail_url") or ""
+            if image.startswith("https://"): b+="<img style='max-width:100%;max-height:300px' src='"+esc(image)+"' alt='Source artwork'>"
+            b+="<p>Original art only, not a fitted mockup. Check cropping, resolution, placement and rights. Creation adds a synced product to a compatible Printful API store, not necessarily a private draft or public listing.</p>"
+            b+="<form method=post action='/studio/create'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><label><input type=checkbox name=approve value=yes required> I approve this exact product and price.</label><button>Create in Printful</button></form></div>"
+            return self.reply(200,b)
+        b+="<h2>Remix workbench</h2><p>One variant per proposal. Select an original print file, not a product thumbnail.</p><div class=grid>"
+        for f in list(arts.values())[:24]:
+            image=f.get("preview_url") or f.get("thumbnail_url") or ""
+            b+="<article class=card>"+("<img src='"+esc(image)+"' alt='Source art'>" if image.startswith("https://") else "")+"<p>"+esc(f.get("filename") or f["id"])+" · File "+esc(f["id"])+"</p></article>"
+        b+="</div><form method=get action='/studio'>"
+        for k,v in (("store",store),("source",source),("target",target)): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
+        b+="<label>Artwork<br><select name=art>"
+        for f in arts.values(): b+="<option value='"+esc(f["id"])+"'>"+esc(f.get("filename") or "Art")+" / "+esc(f["id"])+"</option>"
+        b+="</select></label><label>Variant<br><select name=variant>"
+        for v in variants: b+="<option value='"+esc(v["id"])+"'>"+esc(v["name"])+" — "+esc(v["price"])+" "+esc(product.get("currency",""))+"</option>"
+        name=(str(selected.get("name",""))+" // "+str(blank.get("type_name",""))+" Remix")[:120]
+        b+="</select></label><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
+        return self.reply(200,b)
+    def do_POST(self):
+        if self.path!="/studio/create": return self.reply(404,"<p>Not found.</p>")
+        if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
+        expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
+        if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            if length<1 or length>16000: raise ValueError()
+            q=urllib.parse.parse_qs(self.rfile.read(length).decode())
+            if q.get("approve",[""])[0]!="yes": raise ValueError()
+            raw,sig=q["plan"][0].split(".",1)
+            expected=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig,expected): raise ValueError()
+            plan=json.loads(base64.urlsafe_b64decode(raw))
+            if plan["exp"]<time.time(): raise ValueError()
+        except Exception: return self.reply(400,"<p>Approval missing or expired. Review the proposal again.</p><a href='/studio'>Studio</a>")
+        store=plan["store"]
+        key="mg-"+hashlib.sha256((store+":"+str(plan["art"])+":"+str(plan["variant"])+":"+plan["placement"]).encode()).hexdigest()[:20]
+        with CREATE_LOCK:
+            existing,error=pf("/store/products/@"+key,store)
+            if not error: return self.reply(200,"<p>This artwork/variant combination already exists. No duplicate created.</p><a href='/'>Catalog</a>")
+            if not error.startswith("Printful returned HTTP 404"): return self.reply(502,"<p>Could not verify duplicates or API store support: "+esc(error)+"</p>")
+            payload={"sync_product":{"name":plan["name"],"external_id":key},"sync_variants":[{"variant_id":plan["variant"],"retail_price":plan["price"],"files":[{"id":plan["art"],"type":plan["placement"]}]}]}
+            result,error=pf("/store/products",store,payload)
+        if error: return self.reply(502,"<p>Creation not confirmed: "+esc(error)+"</p><p>Check catalog before retrying. The token may require sync_products scope and a compatible API store.</p><a href='/studio'>Studio</a>")
+        return self.reply(200,"<h2>PRODUCT CREATED</h2><p>"+esc(plan["name"])+" · Printful ID "+esc(result.get("result",{}).get("id"))+"</p><p>No order placed. Verify storefront status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
+
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
