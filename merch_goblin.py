@@ -243,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
         store=plan["store"]
         key="mg-"+hashlib.sha256((store+":"+str(plan["art"])+":"+str(plan["variant"])+":"+plan["placement"]).encode()).hexdigest()[:20]
         with CREATE_LOCK:
-            existing,error=pf("/store/products/@"+key,store)
+            existing,error=pf("/sync/products/@"+key,store)
             if not error: return self.reply(200,"<p>This artwork/variant combination already exists. No duplicate created.</p><a href='/'>Catalog</a>")
             if not error.startswith("Printful returned HTTP 404"): return self.reply(502,"<p>Could not verify duplicates or API store support: "+esc(error)+"</p>")
             payload={"sync_product":{"name":plan["name"],"external_id":key},"sync_variants":[{"variant_id":plan["variant"],"retail_price":plan["price"],"files":[{"id":plan["art"],"type":plan["placement"]}]}]}
@@ -432,14 +432,14 @@ class Handler(BaseHTTPRequestHandler):
             if file.get("status")!="ok": return self.reply(400,b+"<p>Printful could not validate the saved artwork. No product was created.</p>")
             identity=str(file.get("hash") or entry["file_id"])
             external="mg-"+hashlib.sha256((store+":"+identity+":"+str(p["variant"])+":"+entry["placement"]).encode()).hexdigest()[:20]
-            existing,err=pf("/store/products/@"+external,store)
+            existing,err=pf("/sync/products/@"+external,store)
             if not err:
                 entry["created"]=existing.get("result",{}).get("sync_product",{}).get("id") or existing.get("result",{}).get("id") or "existing"
                 return self.reply(200,b+"<p>This artwork and variant already exist. No duplicate created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
-            if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying.</p>"+retry)
+            if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying. Direct product creation is supported for Manual orders / API stores.</p>"+retry)
             payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":p["variant"],"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]}]}
             result,err=pf("/store/products",store,payload)
-            if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Some store types cannot create products through this API.</p>"+retry)
+            if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Direct creation is supported for Manual orders / API stores. For other integrations, create the listing in your ecommerce platform.</p>"+retry)
             pid=result.get("result",{}).get("id")
             if not pid: return self.reply(502,b+"<p>Printful did not return a product ID. Check your catalog before retrying.</p>"+retry)
             entry["created"]=pid
