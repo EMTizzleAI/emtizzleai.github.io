@@ -162,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
         sd,_=pf("/stores")
         stores=sd.get("result",[])
         if not isinstance(stores,list): stores=[]
-        if not store and stores: store=str(next((x for x in stores if x.get("type")=="tiktok"),stores[0])["id"])
+        if not store and stores: store=str(next((x for x in stores if str(x.get("type","")).lower()=="tiktok"),stores[0])["id"])
         if not store: return fail("Choose a store in Catalog Radar.")
         if stores and not any(str(x["id"])==store for x in stores): return fail("Artwork source store not accessible.")
         dest=get("dest")
@@ -171,19 +171,20 @@ class Handler(BaseHTTPRequestHandler):
             if len(candidates)==1: dest=str(candidates[0]["id"])
         if dest and (not dest.isdigit() or not any(str(x["id"])==dest for x in stores)): return fail("Select an accessible manufacturing destination.")
         data,error=pf("/sync/products?offset=0&limit=30",store)
-        if error: return fail(error)
-        sources=sorted([p for p in data.get("result",[]) if p.get("synced") and not str(p.get("external_id") or "").startswith("mg-")],key=lambda p:int(p["id"]))
+        source_error=error
+        sources=sorted([p for p in data.get("result",[]) if not str(p.get("external_id") or "").startswith("mg-")],key=lambda p:int(p["id"]))
         data,error=pf("/products",store)
-        if error: return fail(error)
+        blank_error=error
         blanks=sorted([p for p in data.get("result",[]) if not p.get("is_discontinued") and any(k in str(p.get("type_name","")).lower() for k in ("t-shirt","hoodie","poster","sticker","mug","sweatshirt","tote")) and not any(k in str(p.get("title","")).lower() for k in ("embroidered","all-over","all over"))],key=lambda p:int(p["id"]))
-        if not sources or not blanks: return fail("No eligible sources or blanks returned.")
+
         day=datetime.now(ZoneInfo("America/Los_Angeles")).date()
         seed=day.toordinal()
-        source=get("source",str(sources[seed%len(sources)]["id"]))
-        target=get("target",str(blanks[(seed*7)%len(blanks)]["id"]))
+        source=get("source",str(sources[seed%len(sources)]["id"]) if sources else "upload")
+        target=get("target",str(blanks[(seed*7)%len(blanks)]["id"]) if blanks else "")
         selected=next((p for p in sources if str(p["id"])==source),None)
         blank=next((p for p in blanks if str(p["id"])==target),None)
-        if not selected or not blank: return fail("Select an eligible source and blank.")
+        if source=="upload": selected={"name":"Original artwork"}
+        if selected is None: source="upload"; selected={"name":"Original artwork"}
         b="<div class=nav><a href='/?store="+esc(store)+"'>← Catalog radar</a></div><h2>DAILY DROP // "+esc(day)+"</h2><p>One fresh remix suggestion each day you open Studio. This rotates existing art and real Printful blanks, not verified sales trends.</p>"
         b+="<form method=get action='/studio'><label>Artwork source store<br><select name=store>"
         for x in stores:
@@ -194,13 +195,19 @@ class Handler(BaseHTTPRequestHandler):
             sid=str(x["id"])
             b+="<option value='"+esc(sid)+"'"+(" selected" if sid==dest else "")+">"+esc(x.get("name"))+" ("+esc(x.get("type"))+")</option>"
         b+="</select></label><button name=switch value=yes>Switch stores</button></form><form method=get action='/studio'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=dest value='"+esc(dest)+"'><label>Artwork source<br><select name=source>"
+        b+="<option value='upload'"+(" selected" if source=="upload" else "")+">Upload new artwork / saved file</option>"
         for p in sources: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==source else "")+">"+esc(p["name"])+"</option>"
         b+="</select></label><label>New blank<br><select name=target>"
         for p in blanks: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==target else "")+">"+esc(p["title"])+"</option>"
         b+="</select></label><label>Saved Printful file ID (optional)<br><input name=saved inputmode=numeric value='"+esc(get("saved"))+"'></label><button>Load remix</button></form>"
-        details,error=pf("/sync/products/"+source,store)
-        if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
-        arts={}
+        if source_error: b+="<p>Source catalog: "+esc(source_error)+"</p>"
+        elif not sources: b+="<p>This source store has no existing products. Choose your TikTok store above or upload fresh artwork.</p>"
+        if blank_error or not blank: return self.reply(200,b+"<p>Blank catalog: "+esc(blank_error or "No matching blank. Select another product.")+"</p>")
+        details={}
+        if source!="upload":
+            details,error=pf("/sync/products/"+source,store)
+            if error: b+="<p>Source art: "+esc(error)+"</p>"
+        arts={"upload":{"id":"upload","filename":"Upload original from phone","width":"—","height":"—"}}
         saved=get("saved")
         if saved.isdigit():
             fd,fe=pf("/files/"+saved,store)
@@ -234,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                 price=price.quantize(Decimal("0.01"))
                 if price<cost: raise ValueError()
             except Exception: return fail("Enter a price at or above the blank cost, up to 1000.")
-            plan={"target":int(target),"store":dest,"source_store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
+            plan={"target":int(target),"store":dest,"source_store":store,"art":int(art["id"]) if str(art["id"]).isdigit() else "upload","variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
             raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
             sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
             b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Destination: "+esc(next((x.get("name") for x in stores if str(x["id"])==dest),dest))+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
@@ -246,6 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200,b)
         b+="<h2>Remix workbench</h2><p>One variant per proposal. Select an original print file, not a product thumbnail.</p><div class=grid>"
         for f in list(arts.values())[:24]:
+            if f["id"]=="upload": continue
             image=f.get("preview_url") or f.get("thumbnail_url") or ""
             b+="<article class=card>"+("<img src='"+esc(image)+"' alt='Source art'>" if image.startswith("https://") else "")+"<p>"+esc(f.get("filename") or f["id"])+" · File "+esc(f["id"])+"</p></article>"
         b+="</div><form method=get action='/studio'>"
@@ -358,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             art=uploaded
             b+="<p>Preview uses your uploaded original. Approving the finished preview will save that exact image to Printful before creating the product.</p>"
         else:
-            data,error=pf("/files/"+str(plan["art"]),plan.get("source_store",store))
+            data,error=pf("/files/"+str(plan["art"]),plan.get("source_store",store)) if plan["art"]!="upload" else ({}, "Upload original artwork")
             art=data.get("result",{})
             if error or not str(art.get("url") or "").startswith("https://") or art.get("status")!="ok":
                 plan=dict(plan,exp=int(time.time())+1800)
