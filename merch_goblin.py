@@ -11,7 +11,7 @@ SOURCE_TOKEN = os.getenv("PRINTFUL_SOURCE_TOKEN", "")
 SOURCE_STORE = "14311754"
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
 def esc(x): return html.escape(str(x if x is not None else ""), quote=True)
-def pf(path, store="", payload=None, token_override=None):
+def pf(path, store="", payload=None, token_override=None, method=None):
     token=token_override or TOKEN
     if SOURCE_TOKEN and store==SOURCE_STORE:
         if payload is not None: return {}, "The TikTok artwork source is read-only."
@@ -22,7 +22,7 @@ def pf(path, store="", payload=None, token_override=None):
     if store and not public_catalog: headers["X-PF-Store-Id"] = store
     try:
         if payload is not None: headers["Content-Type"]="application/json"
-        request=urllib.request.Request("https://api.printful.com"+path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+        request=urllib.request.Request("https://api.printful.com"+path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None, method=method)
         with urllib.request.urlopen(request, timeout=18) as response:
             data=json.load(response)
             return data, ""
@@ -150,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
         if parsed.path=="/catalog-preview": return self.catalog_preview_frame(urllib.parse.parse_qs(parsed.query))
+        if parsed.path=="/replace-art": return self.replace_art(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/expand": return self.expand_variants(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/connection": return self.connection_diagnostics()
@@ -172,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
             body="<div class=nav><a href='"+esc(url(store=store))+"'>← Catalog</a></div><h2>"+esc(product.get("name"))+"</h2><table><tr><th>Variant</th><th>Retail price</th></tr>"
             for v in result.get("sync_variants",[]): body+="<tr><td>"+esc(v.get("name"))+"</td><td>"+esc(v.get("currency"))+" "+esc(v.get("retail_price") or "Not set")+"</td></tr>"
             body+="</table><div class=card style='max-width:420px;margin-top:18px'>"+catalog_preview(result,product.get("thumbnail_url") or "")+"</div>"
-            if store and store!=SOURCE_STORE: body+="<div class=nav><a class=button href='/expand?"+esc(urllib.parse.urlencode({"store":store,"product":prod}))+"'>Add sizes / colors</a></div>"
+            if store and store!=SOURCE_STORE: body+="<div class=nav><a class=button href='/expand?"+esc(urllib.parse.urlencode({"store":store,"product":prod}))+"'>Add sizes / colors</a><a class=button href='/replace-art?"+esc(urllib.parse.urlencode({"store":store,"product":prod}))+"'>Replace artwork</a></div>"
             return self.reply(200,body)
 
         stores_data,stores_error=connected_stores()
@@ -440,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
         b="<div class=nav><a href='/studio?store="+esc(store)+"'>← Studio</a></div><h2>Mockup generator</h2>"
         if uploaded:
             art=uploaded
-            b+="<p>Preview uses your uploaded original. Approving the finished preview will save that exact image to Printful before creating the product.</p>"
+            b+="<p>Preview uses your uploaded original. Approval saves this exact file to Printful and "+("updates the existing product artwork." if plan.get("replace_pid") else "creates the product.")+"</p>"
         else:
             data,error=pf("/files/"+str(plan["art"]),plan.get("source_store",store)) if plan["art"]!="upload" else ({}, "Upload original artwork")
             art=data.get("result",{})
@@ -516,6 +517,9 @@ class Handler(BaseHTTPRequestHandler):
             entry=APPROVAL_PLANS.get(ticket.get("approval",""))
         if entry and entry["task"]==ticket["task"] and entry["plan"]["store"]==ticket["store"]:
             p=entry["plan"]
+            if p.get("replace_pid"):
+                b+="<div class=notice><h2>Replace artwork on existing product?</h2><p>"+esc(p["name"])+" · Product "+esc(p["replace_pid"])+" · "+str(len(p["replace_variants"]))+" selected variants. Existing variant IDs, prices and product title are retained. Old mockup images may need refreshing in Printful.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><input type=hidden name=approve value=yes><button type=submit>OK — Replace artwork</button></form></div>"
+                return self.reply(200,b)
             b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · "+esc(len(p.get("variants",[p["variant"]])))+" variants"+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates all selected variants under one product in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><input type=hidden name=approve value=yes><button type=submit>OK — Create this product</button></form></div>"
         else: b+="<p>This preview predates the approval workflow or its session expired. Generate a new preview to enable creation.</p>"
         return self.reply(200,b)
@@ -558,6 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             file=file_data.get("result",{})
             if file.get("status")=="waiting": return self.reply(200,b+"<p>Printful is processing the saved artwork. No product has been created yet.</p>"+retry)
             if file.get("status")!="ok": return self.reply(400,b+"<p>Printful could not validate the saved artwork. No product was created.</p>")
+            if p.get("replace_pid"): return self.apply_replacement(entry,retry,b)
             identity=str(file.get("hash") or entry["file_id"])
             vids=sorted(set(p.get("variants",[p["variant"]])))
             external="mg-"+hashlib.sha256((store+":"+identity+":"+",".join(map(str,vids))+":"+entry["placement"]).encode()).hexdigest()[:20]
@@ -670,6 +675,77 @@ class Handler(BaseHTTPRequestHandler):
                 if err: return self.reply(502,b+"<p>Added "+str(len(added))+" before an error. Remaining variants were not attempted: "+esc(err)+"</p><p>Review product before retrying. Existing variants were not deleted.</p>"+back)
                 added.append(vid)
         return self.reply(200,b+"<h2>VARIANTS ADDED 👹</h2><p>"+str(len(added))+" added · "+str(len(skipped))+" already present. No order placed.</p>"+back)
+
+
+    def replace_art(self,q):
+        def get(k,d=""): return q.get(k,[d])[0]
+        store,pid=get("store"),get("product")
+        b="<h2>Replace artwork</h2>"
+        def fail(msg): return self.reply(400,b+"<p>"+esc(msg)+"</p><a href='/'>Catalog</a>")
+        if not store.isdigit() or store==SOURCE_STORE or not pid.isdigit(): return fail("Choose a product in your API store.")
+        data,err=pf("/store/products/"+pid,store)
+        if err: return fail(err)
+        result=data.get("result",{})
+        vs=result.get("sync_variants",[])
+        if not vs: return fail("No variants found.")
+        b+="<h3>"+esc(result.get("sync_product",{}).get("name"))+"</h3><p>Replace the front artwork without creating another product or changing prices. Select matching print areas. Up to 8 variants per approval.</p>"
+        if get("review")!="yes":
+            b+="<form method=get action='/replace-art'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=product value='"+esc(pid)+"'><input type=hidden name=review value=yes><fieldset style='width:100%;min-width:0'><legend>Variants to update</legend>"
+            for v in vs:
+                b+="<label style='display:block;padding:8px'><input type=checkbox name=variant value='"+esc(v["id"])+"' "+("checked" if len(vs)<=8 else "")+"> "+esc(v.get("name"))+" · "+esc(v.get("retail_price"))+"</label>"
+            b+="</fieldset><button>Continue to artwork upload</button></form>"
+            return self.reply(200,b)
+        ids=set(q.get("variant",[]))
+        chosen=[v for v in vs if str(v["id"]) in ids]
+        if not 1<=len(chosen)<=8 or len(chosen)!=len(ids): return fail("Select 1–8 existing variants.")
+        rows=[]; targets=set(); placements=set()
+        for v in chosen:
+            files=[f for f in v.get("files",[]) if f.get("type") not in ("preview","mockup")]
+            if len(files)!=1 or files[0].get("type") not in ("default","front") or not files[0].get("id") or files[0].get("options"): return fail("This tool supports one standard front print file. Complex print setups must be edited in Printful.")
+            f=files[0]
+            vid=int(v["variant_id"])
+            d,e=pf("/products/variant/"+str(vid))
+            if e: return fail(e)
+            target=d.get("result",{}).get("product",{}).get("id")
+            if not target: return fail("Blank product ID unavailable.")
+            targets.add(int(target)); placements.add(f["type"])
+            rows.append({"id":int(v["id"]),"vid":vid,"old_file":int(f["id"]),"type":f["type"]})
+        if len(targets)!=1 or len(placements)!=1: return fail("Choose variants of the same blank product and print placement.")
+        plan={"target":next(iter(targets)),"store":store,"source_store":store,"art":"upload","variant":rows[0]["vid"],"variants":[x["vid"] for x in rows],"placement":next(iter(placements)),"name":result.get("sync_product",{}).get("name","Product"),"price":"","replace_pid":pid,"replace_variants":rows,"exp":int(time.time())+1800}
+        raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
+        sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+        b+="<p>Selected "+str(len(rows))+" variants. Upload the replacement transparent PNG, then review its mockups before approving the change.</p><form method=post action='/studio/mockup-upload' enctype='multipart/form-data'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input type=file name=image accept='image/png' required><label><input type=checkbox name=consent value=yes required> Allow Printful to fetch this image via a temporary unguessable link (up to 30 minutes).</label><button>Preview replacement artwork</button></form>"
+        return self.reply(200,b)
+    def apply_replacement(self,entry,retry,b):
+        p=entry["plan"]; store=p["store"]; pid=p["replace_pid"]
+        back="<a class=button href='/?"+esc(urllib.parse.urlencode({"store":store,"product":pid}))+"'>View updated product</a>"
+        if store==SOURCE_STORE: return self.reply(403,b+"<p>Source store is read-only.</p>")
+        data,err=pf("/store/products/"+pid,store)
+        if err: return self.reply(502,b+"<p>"+esc(err)+"</p>"+retry)
+        current={str(v["id"]):v for v in data.get("result",{}).get("sync_variants",[])}
+        new_id=int(entry["file_id"])
+        todo=[]; already=[]
+        for row in p["replace_variants"]:
+            v=current.get(str(row["id"]),{})
+            files=[f for f in v.get("files",[]) if f.get("type") not in ("preview","mockup")]
+            if len(files)!=1 or files[0].get("type")!=row["type"] or int(v.get("variant_id") or 0)!=row["vid"] or files[0].get("options"):
+                return self.reply(409,b+"<p>A selected variant changed. Review the product again before updating.</p>"+back)
+            fid=int(files[0].get("id") or 0)
+            if fid==new_id: already.append(row["id"]); continue
+            if fid!=row["old_file"]: return self.reply(409,b+"<p>Artwork changed since review. No further variants were modified by this request.</p>"+back)
+            todo.append(row)
+        updated=[]
+        for row in todo:
+            spec={"id":new_id,"type":row["type"],"position":entry["position"]}
+            _,err=pf("/store/variants/"+str(row["id"]),store,{"files":[spec]},method="PUT")
+            if err: return self.reply(502,b+"<p>Updated "+str(len(updated))+" before an error: "+esc(err)+"</p><p>Check the product; retry skips variants already updated.</p>"+retry+back)
+            updated.append(row["id"])
+        data,err=pf("/store/products/"+pid,store)
+        if err: return self.reply(502,b+"<p>Updates submitted, but final verification failed: "+esc(err)+"</p>"+retry+back)
+        now={str(v["id"]):v for v in data.get("result",{}).get("sync_variants",[])}
+        verified=sum(any(str(f.get("id"))==str(new_id) and f.get("type")==row["type"] for f in now.get(str(row["id"]),{}).get("files",[])) for row in p["replace_variants"])
+        if verified!=len(p["replace_variants"]): return self.reply(502,b+"<p>Verified "+str(verified)+" of "+str(len(p["replace_variants"]))+" variants. Review before retrying.</p>"+retry+back)
+        return self.reply(200,b+"<h2>ARTWORK REPLACED 👹</h2><p>Product "+esc(pid)+" · "+str(verified)+" variants verified · Printful file "+esc(new_id)+". Existing product ID and retail prices retained. Confirm final placement and refresh listing mockups in Printful.</p>"+back)
 
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
