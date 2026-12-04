@@ -161,8 +161,15 @@ class Handler(BaseHTTPRequestHandler):
         if store and not store.isdigit(): return fail("Invalid store.")
         sd,_=pf("/stores")
         stores=sd.get("result",[])
-        if not store and isinstance(stores,list) and stores: store=str(stores[0]["id"])
+        if not isinstance(stores,list): stores=[]
+        if not store and stores: store=str(next((x for x in stores if x.get("type")=="tiktok"),stores[0])["id"])
         if not store: return fail("Choose a store in Catalog Radar.")
+        if stores and not any(str(x["id"])==store for x in stores): return fail("Artwork source store not accessible.")
+        dest=get("dest")
+        if not dest:
+            candidates=[x for x in stores if str(x.get("type","")).lower() in ("api","manual","manual_order","manual orders","manual orders / api")]
+            if len(candidates)==1: dest=str(candidates[0]["id"])
+        if dest and (not dest.isdigit() or not any(str(x["id"])==dest for x in stores)): return fail("Select an accessible manufacturing destination.")
         data,error=pf("/sync/products?offset=0&limit=30",store)
         if error: return fail(error)
         sources=sorted([p for p in data.get("result",[]) if p.get("synced") and not str(p.get("external_id") or "").startswith("mg-")],key=lambda p:int(p["id"]))
@@ -178,7 +185,15 @@ class Handler(BaseHTTPRequestHandler):
         blank=next((p for p in blanks if str(p["id"])==target),None)
         if not selected or not blank: return fail("Select an eligible source and blank.")
         b="<div class=nav><a href='/?store="+esc(store)+"'>← Catalog radar</a></div><h2>DAILY DROP // "+esc(day)+"</h2><p>One fresh remix suggestion each day you open Studio. This rotates existing art and real Printful blanks, not verified sales trends.</p>"
-        b+="<form method=get action='/studio'><input type=hidden name=store value='"+esc(store)+"'><label>Artwork source<br><select name=source>"
+        b+="<form method=get action='/studio'><label>Artwork source store<br><select name=store>"
+        for x in stores:
+            sid=str(x["id"])
+            b+="<option value='"+esc(sid)+"'"+(" selected" if sid==store else "")+">"+esc(x.get("name"))+" ("+esc(x.get("type"))+")</option>"
+        b+="</select></label><label>Manufacturing destination<br><select name=dest required><option value=''>Select API store</option>"
+        for x in stores:
+            sid=str(x["id"])
+            b+="<option value='"+esc(sid)+"'"+(" selected" if sid==dest else "")+">"+esc(x.get("name"))+" ("+esc(x.get("type"))+")</option>"
+        b+="</select></label><button name=switch value=yes>Switch stores</button></form><form method=get action='/studio'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=dest value='"+esc(dest)+"'><label>Artwork source<br><select name=source>"
         for p in sources: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==source else "")+">"+esc(p["name"])+"</option>"
         b+="</select></label><label>New blank<br><select name=target>"
         for p in blanks: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==target else "")+">"+esc(p["title"])+"</option>"
@@ -205,6 +220,9 @@ class Handler(BaseHTTPRequestHandler):
         files=[f for f in product.get("files",[]) if f.get("id") in ("default","front")]
         if not arts or not variants or not files: return self.reply(200,b+"<p>No reusable PNG/JPEG print art, eligible variants or simple placement for this pair. Try another combination.</p>")
         if get("art"):
+            if not dest: return fail("Choose your new API store as manufacturing destination first.")
+            _,access_error=pf("/store/products?offset=0&limit=1",dest)
+            if access_error: return fail("Destination does not support direct product creation: "+access_error)
             art=arts.get(get("art"))
             variant=next((v for v in variants if str(v["id"])==get("variant")),None)
             name=get("name").strip()
@@ -216,22 +234,22 @@ class Handler(BaseHTTPRequestHandler):
                 price=price.quantize(Decimal("0.01"))
                 if price<cost: raise ValueError()
             except Exception: return fail("Enter a price at or above the blank cost, up to 1000.")
-            plan={"target":int(target),"store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
+            plan={"target":int(target),"store":dest,"source_store":store,"art":int(art["id"]),"variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
             raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
             sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
-            b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
+            b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Destination: "+esc(next((x.get("name") for x in stores if str(x["id"])==dest),dest))+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
             image=art.get("preview_url") or art.get("thumbnail_url") or ""
             if image.startswith("https://"): b+="<img style='max-width:100%;max-height:300px' src='"+esc(image)+"' alt='Source artwork'>"
             b+="<p>Original art only, not a fitted mockup. Check cropping, resolution, placement and rights. Creation adds a synced product to a compatible Printful API store, not necessarily a private draft or public listing.</p>"
             b+="<h2>Listing copy</h2><p>"+esc(name)+" — original EMTizzle AI artwork on "+esc(variant["name"])+". A little glitchcore for everyday life. Review the actual mockup and product specifications before listing.</p><form method=post action='/studio/mockup'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Generate Printful mockup</button></form>"
-            b+="<form method=post action='/studio/create'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><label><input type=checkbox name=approve value=yes required> I approve this exact product and price.</label><button>Create in Printful</button></form></div>"
+            b+="</div>"
             return self.reply(200,b)
         b+="<h2>Remix workbench</h2><p>One variant per proposal. Select an original print file, not a product thumbnail.</p><div class=grid>"
         for f in list(arts.values())[:24]:
             image=f.get("preview_url") or f.get("thumbnail_url") or ""
             b+="<article class=card>"+("<img src='"+esc(image)+"' alt='Source art'>" if image.startswith("https://") else "")+"<p>"+esc(f.get("filename") or f["id"])+" · File "+esc(f["id"])+"</p></article>"
         b+="</div><form method=get action='/studio'>"
-        for k,v in (("store",store),("source",source),("target",target),("saved",get("saved"))): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
+        for k,v in (("store",store),("dest",dest),("source",source),("target",target),("saved",get("saved"))): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
         b+="<label>Artwork<br><select name=art>"
         for f in arts.values(): b+="<option value='"+esc(f["id"])+"'>"+esc(f.get("filename") or "Art")+" / "+esc(f["id"])+"</option>"
         b+="</select></label><label>Variant<br><select name=variant>"
@@ -258,6 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             if plan["exp"]<time.time(): raise ValueError()
         except Exception: return self.reply(400,"<p>Approval missing or expired. Review the proposal again.</p><a href='/studio'>Studio</a>")
         if self.path=="/studio/mockup": return self.start_mockup(plan)
+        if self.path=="/studio/create": return self.reply(400,"<p>Use the completed mockup approval workflow to create products.</p><a href='/studio'>Studio</a>")
         store=plan["store"]
         key="mg-"+hashlib.sha256((store+":"+str(plan["art"])+":"+str(plan["variant"])+":"+plan["placement"]).encode()).hexdigest()[:20]
         with CREATE_LOCK:
@@ -339,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             art=uploaded
             b+="<p>Preview uses your uploaded original. Approving the finished preview will save that exact image to Printful before creating the product.</p>"
         else:
-            data,error=pf("/files/"+str(plan["art"]),store)
+            data,error=pf("/files/"+str(plan["art"]),plan.get("source_store",store))
             art=data.get("result",{})
             if error or not str(art.get("url") or "").startswith("https://") or art.get("status")!="ok":
                 plan=dict(plan,exp=int(time.time())+1800)
@@ -375,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
         with UPLOAD_LOCK:
             prune_art()
             if len(APPROVAL_PLANS)<100:
-                APPROVAL_PLANS[approval_key]={"expires":time.time()+1750,"plan":dict(plan),"task":task,"url":url if uploaded else None,"position":position,"placement":placement,"file_id":None if uploaded else int(plan["art"])}
+                APPROVAL_PLANS[approval_key]={"expires":time.time()+1750,"plan":dict(plan),"task":task,"url":url,"position":position,"placement":placement,"file_id":None if uploaded or plan.get("source_store",store)!=store else int(plan["art"])}
             else: approval_key=""
         ticket={"store":store,"task":task,"ready":int(time.time())+10,"exp":int(time.time())+86400,"approval":approval_key}
         raw=base64.urlsafe_b64encode(json.dumps(ticket).encode()).decode()
@@ -452,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
             if file.get("status")!="ok": return self.reply(400,b+"<p>Printful could not validate the saved artwork. No product was created.</p>")
             identity=str(file.get("hash") or entry["file_id"])
             external="mg-"+hashlib.sha256((store+":"+identity+":"+str(p["variant"])+":"+entry["placement"]).encode()).hexdigest()[:20]
-            existing,err=pf("/sync/products/@"+external,store)
+            existing,err=pf("/store/products/@"+external,store)
             if not err:
                 entry["created"]=existing.get("result",{}).get("sync_product",{}).get("id") or existing.get("result",{}).get("id") or "existing"
                 return self.reply(200,b+"<p>This artwork and variant already exist. No duplicate created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
