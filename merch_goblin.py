@@ -36,6 +36,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(page(body).encode())
     def do_GET(self):
+        try: return self.route_get()
+        except (BrokenPipeError, ConnectionResetError): return
+        except Exception as e:
+            print("GET route failure:", urllib.parse.urlsplit(self.path).path, type(e).__name__, flush=True)
+            return self.reply(500,"<div class=notice>Studio encountered an internal error. No catalog changes were made by this request.</div><a href='/'>Return to catalog</a>")
+    def route_get(self):
         if self.path=="/health": return self.reply(200,"<p>Service online.</p>")
         if not PASSWORD: return self.reply(503,"<div class=notice>Studio locked. Set MERCH_GOBLIN_PASSWORD in Render.</div>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
@@ -43,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
         if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
-        if parsed.path=="/connection": return self.connection()
+        if parsed.path=="/connection": return self.connection_diagnostics()
         if parsed.path=="/mockup": return self.mockup_status(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/studio": return self.studio(urllib.parse.parse_qs(parsed.query))
         if parsed.path!="/": return self.reply(404,"<p>Not found.</p>")
@@ -195,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200,"<h2>PRODUCT CREATED</h2><p>"+esc(plan["name"])+" · Printful ID "+esc(result.get("result",{}).get("id"))+"</p><p>No order placed. Verify storefront status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
 
 
-    def connection(self):
+    def connection_diagnostics(self):
         data,error=pf("/oauth/scopes")
         b="<div class=nav><a href='/'>← Catalog</a></div><h2>Connection diagnostics</h2>"
         if error: b+="<p>"+esc(error)+"</p>"
