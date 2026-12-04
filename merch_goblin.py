@@ -20,7 +20,18 @@ def pf(path, store="", payload=None):
         with urllib.request.urlopen(request, timeout=18) as response:
             data=json.load(response)
             return data, ""
-    except urllib.error.HTTPError as e: return {}, "Printful returned HTTP "+str(e.code)+". Endpoint: "+path.split("?")[0]+". Check access level, scopes and store type."
+    except urllib.error.HTTPError as e:
+        detail=""
+        try:
+            body=json.loads(e.read(16384))
+            err=body.get("error",{})
+            detail=str(err.get("message") if isinstance(err,dict) else err or "") 
+            if not detail or detail=="None": detail=body.get("result","") if isinstance(body.get("result"),str) else ""
+            detail=re.sub(r"https?://\S+|Bearer\s+\S+","[redacted]",detail,flags=re.I)
+            if TOKEN: detail=detail.replace(TOKEN,"[redacted]")
+            detail=" ".join(detail.split())[:350]
+        except Exception: pass
+        return {}, "Printful returned HTTP "+str(e.code)+". Endpoint: "+path.split("?")[0]+". "+(detail or "No additional API error message.")
     except Exception: return {}, "Printful could not be reached. Try again."
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
@@ -171,10 +182,17 @@ class Handler(BaseHTTPRequestHandler):
         for p in sources: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==source else "")+">"+esc(p["name"])+"</option>"
         b+="</select></label><label>New blank<br><select name=target>"
         for p in blanks: b+="<option value='"+esc(p["id"])+"'"+(" selected" if str(p["id"])==target else "")+">"+esc(p["title"])+"</option>"
-        b+="</select></label><button>Load remix</button></form>"
+        b+="</select></label><label>Saved Printful file ID (optional)<br><input name=saved inputmode=numeric value='"+esc(get("saved"))+"'></label><button>Load remix</button></form>"
         details,error=pf("/sync/products/"+source,store)
         if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
         arts={}
+        saved=get("saved")
+        if saved.isdigit():
+            fd,fe=pf("/files/"+saved,store)
+            f=fd.get("result",{})
+            if not fe and f.get("status")=="ok" and f.get("id") and f.get("width") and f.get("height"):
+                arts[str(f["id"])]=f
+            else: b+="<p>Saved artwork unavailable for this store: "+esc(fe or f.get("status"))+"</p>"
         for v in details.get("result",{}).get("sync_variants",[]):
             for f in v.get("files",[]):
                 if f.get("id") and f.get("status")=="ok" and f.get("type") in ("default","front","back") and f.get("mime_type") in ("image/png","image/jpeg") and f.get("width") and f.get("height"):
@@ -213,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             image=f.get("preview_url") or f.get("thumbnail_url") or ""
             b+="<article class=card>"+("<img src='"+esc(image)+"' alt='Source art'>" if image.startswith("https://") else "")+"<p>"+esc(f.get("filename") or f["id"])+" · File "+esc(f["id"])+"</p></article>"
         b+="</div><form method=get action='/studio'>"
-        for k,v in (("store",store),("source",source),("target",target)): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
+        for k,v in (("store",store),("source",source),("target",target),("saved",get("saved"))): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
         b+="<label>Artwork<br><select name=art>"
         for f in arts.values(): b+="<option value='"+esc(f["id"])+"'>"+esc(f.get("filename") or "Art")+" / "+esc(f["id"])+"</option>"
         b+="</select></label><label>Variant<br><select name=variant>"
@@ -266,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
             b+="<p>"+esc(store.get("name"))+" · ID "+esc(sid)+" · Type "+esc(store.get("type"))+"</p>"
             _,err=pf("/sync/products?offset=0&limit=1",sid)
             b+="<p>Synced catalog: "+esc(err or "OK")+"</p>"
+            _,err=pf("/store/products?offset=0&limit=1",sid)
+            b+="<p>Manual/API product endpoint: "+esc(err or "OK")+"</p>"
         _,err=pf("/products")
         b+="<h2>Public blank catalog</h2><p>"+esc(err or "OK")+"</p>"
         _,err=pf("/product-templates?offset=0&limit=1")
@@ -437,6 +457,8 @@ class Handler(BaseHTTPRequestHandler):
                 entry["created"]=existing.get("result",{}).get("sync_product",{}).get("id") or existing.get("result",{}).get("id") or "existing"
                 return self.reply(200,b+"<p>This artwork and variant already exist. No duplicate created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
             if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying. Direct product creation is supported for Manual orders / API stores.</p>"+retry)
+            _,access_error=pf("/store/products?offset=0&limit=1",store)
+            if access_error: return self.reply(400,b+"<p>Direct product endpoint unavailable: "+esc(access_error)+"</p><p>Saved artwork file "+esc(entry["file_id"])+". Your catalog remains unchanged. Check <a href='/connection'>store diagnostics</a>.</p>")
             payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":p["variant"],"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]}]}
             result,err=pf("/store/products",store,payload)
             if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Direct creation is supported for Manual orders / API stores. For other integrations, create the listing in your ecommerce platform.</p>"+retry)
