@@ -76,7 +76,7 @@ def catalog_preview(result,thumb=""):
 
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
+    *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;min-width:0}form>label{min-width:0;max-width:100%;overflow-wrap:anywhere}select,input[type=file]{max-width:100%;min-width:0}fieldset{min-width:0;max-width:100%}h2,h3{overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
     </style><main><header><small>EMTIZZLE AI // GOBLIN HQ</small><h1>MERCH GOBLIN</h1><p>👹 Your mobile merchandise command center.</p><span class="tag">STUDIO MODE · HUMAN CONTROLLED</span></header>"""+body+"""<footer>NO ORDERS OR PAYMENTS · PRODUCT CREATION REQUIRES APPROVAL</footer></main></html>"""
 CREATE_LOCK=threading.Lock()
 UPLOAD_LOCK=threading.Lock()
@@ -688,16 +688,20 @@ class Handler(BaseHTTPRequestHandler):
         result=data.get("result",{})
         vs=result.get("sync_variants",[])
         if not vs: return fail("No variants found.")
-        b+="<h3>"+esc(result.get("sync_product",{}).get("name"))+"</h3><p>Replace the front artwork without creating another product or changing prices. Select matching print areas. Up to 8 variants per approval.</p>"
-        if get("review")!="yes":
-            b+="<form method=get action='/replace-art'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=product value='"+esc(pid)+"'><input type=hidden name=review value=yes><fieldset style='width:100%;min-width:0'><legend>Variants to update</legend>"
-            for v in vs:
-                b+="<label style='display:block;padding:8px'><input type=checkbox name=variant value='"+esc(v["id"])+"' "+("checked" if len(vs)<=8 else "")+"> "+esc(v.get("name"))+" · "+esc(v.get("retail_price"))+"</label>"
-            b+="</fieldset><button>Continue to artwork upload</button></form>"
-            return self.reply(200,b)
+        b+="<h3>"+esc(result.get("sync_product",{}).get("name"))+"</h3><p>Replace front artwork while keeping this product and its prices. There are "+str(len(vs))+" existing variants. Choose up to 8 at a time.</p>"
         ids=set(q.get("variant",[]))
         chosen=[v for v in vs if str(v["id"]) in ids]
-        if not 1<=len(chosen)<=8 or len(chosen)!=len(ids): return fail("Select 1–8 existing variants.")
+        reviewing=get("review")=="yes"
+        if not reviewing or not 1<=len(chosen)<=8 or len(chosen)!=len(ids):
+            if reviewing:
+                b+="<div class=notice>Received "+str(len(ids))+" selections; "+str(len(chosen))+" match this product. Choose 1–8 below, then continue. Nothing has been changed.</div>"
+            # Preselect a valid first batch on initial load or after an empty/oversized submission.
+            checked={str(v["id"]) for v in (chosen[:8] if chosen else vs[:8])}
+            b+="<form method=get action='/replace-art' style='display:block'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=product value='"+esc(pid)+"'><input type=hidden name=review value=yes><fieldset style='width:100%;min-width:0;border:1px solid #503760;border-radius:10px'><legend>Variants to update (max 8)</legend>"
+            for v in vs:
+                b+="<label style='display:flex;align-items:flex-start;gap:10px;padding:10px 4px;overflow-wrap:anywhere'><input style='flex:none;margin-top:4px' type=checkbox name=variant value='"+esc(v["id"])+"' "+("checked" if str(v["id"]) in checked else "")+"><span>"+esc(v.get("name"))+" · "+esc(v.get("retail_price"))+"</span></label>"
+            b+="</fieldset><p>The first batch is preselected. Uncheck any you do not want. This step only opens the image upload; it does not update the product.</p><button type=submit>Continue to artwork upload</button></form>"
+            return self.reply(200,b)
         rows=[]; targets=set(); placements=set()
         for v in chosen:
             files=[f for f in v.get("files",[]) if f.get("type") not in ("preview","mockup")]
