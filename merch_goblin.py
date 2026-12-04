@@ -7,15 +7,17 @@ TOKEN = os.getenv("PRINTFUL_API_TOKEN", "")
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
 def esc(x): return html.escape(str(x if x is not None else ""), quote=True)
 def pf(path, store="", payload=None):
-    headers = {"Authorization": "Bearer "+TOKEN, "Accept":"application/json"}
-    if store: headers["X-PF-Store-Id"] = store
+    headers = {"Accept":"application/json", "User-Agent":"EMTizzle-Merch-Goblin/3.1"}
+    public_catalog=path.split("?")[0]=="/products" or path.startswith("/products/")
+    if not public_catalog: headers["Authorization"]="Bearer "+TOKEN
+    if store and not public_catalog: headers["X-PF-Store-Id"] = store
     try:
         if payload is not None: headers["Content-Type"]="application/json"
         request=urllib.request.Request("https://api.printful.com"+path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
         with urllib.request.urlopen(request, timeout=18) as response:
             data=json.load(response)
             return data, ""
-    except urllib.error.HTTPError as e: return {}, "Printful returned HTTP "+str(e.code)+". Check token permissions and store selection."
+    except urllib.error.HTTPError as e: return {}, "Printful returned HTTP "+str(e.code)+". Endpoint: "+path.split("?")[0]+". Check access level, scopes and store type."
     except Exception: return {}, "Printful could not be reached. Try again."
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
@@ -95,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         stores=sd.get("result",[])
         if not store and isinstance(stores,list) and stores: store=str(stores[0]["id"])
         if not store: return fail("Choose a store in Catalog Radar.")
-        data,error=pf("/sync/products?limit=100",store)
+        data,error=pf("/sync/products?offset=0&limit=30",store)
         if error: return fail(error)
         sources=sorted([p for p in data.get("result",[]) if p.get("synced") and not str(p.get("external_id") or "").startswith("mg-")],key=lambda p:int(p["id"]))
         data,error=pf("/products",store)
@@ -196,10 +198,21 @@ class Handler(BaseHTTPRequestHandler):
     def connection(self):
         data,error=pf("/oauth/scopes")
         b="<div class=nav><a href='/'>← Catalog</a></div><h2>Connection diagnostics</h2>"
-        if error: return self.reply(200,b+"<p>"+esc(error)+"</p>")
+        if error: b+="<p>"+esc(error)+"</p>"
         for scope in data.get("result",{}).get("scopes",[]):
             b+="<p>"+esc(scope.get("display_name"))+" · "+esc(scope.get("scope"))+"</p>"
-        b+="<p>Only use product and file permissions needed by the studio. No orders or payment permissions are needed.</p>"
+        sd,se=pf("/stores")
+        b+="<h2>Store access</h2>"
+        if se: b+="<p>"+esc(se)+"</p>"
+        for store in sd.get("result",[]):
+            sid=str(store.get("id",""))
+            b+="<p>"+esc(store.get("name"))+" · ID "+esc(sid)+" · Type "+esc(store.get("type"))+"</p>"
+            _,err=pf("/sync/products?offset=0&limit=1",sid)
+            b+="<p>Synced catalog: "+esc(err or "OK")+"</p>"
+        _,err=pf("/products")
+        b+="<h2>Public blank catalog</h2><p>"+esc(err or "OK")+"</p>"
+        _,err=pf("/product-templates?offset=0&limit=1")
+        b+="<h2>Account template access</h2><p>"+esc(err or "OK")+"</p><p>Templates require Account (all stores) access, not just store-level permissions. No order or payment permissions needed.</p>"
         return self.reply(200,b)
     def templates(self,q):
         try: offset=max(0,min(10000,int(q.get("offset",["0"])[0])))
