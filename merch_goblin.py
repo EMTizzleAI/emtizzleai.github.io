@@ -232,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
         if stores and not any(str(x["id"])==store for x in stores): return fail("Artwork source store not accessible.")
         dest=get("dest")
         if not dest:
-            candidates=[x for x in stores if str(x.get("type","")).lower() in ("api","manual","manual_order","manual orders","manual orders / api")]
+            candidates=[x for x in stores if str(x.get("type","")).lower() in ("native","api","manual","manual_order","manual orders","manual orders / api")]
             if len(candidates)==1: dest=str(candidates[0]["id"])
         if dest and (not dest.isdigit() or not any(str(x["id"])==dest for x in stores)): return fail("Select an accessible manufacturing destination.")
         data,error=pf("/sync/products?offset=0&limit=30",store)
@@ -297,27 +297,34 @@ class Handler(BaseHTTPRequestHandler):
             _,access_error=pf("/store/products?offset=0&limit=1",dest)
             if access_error: return fail("Destination does not support direct product creation: "+access_error)
             art=arts.get(get("art"))
-            variant=next((v for v in variants if str(v["id"])==get("variant")),None)
+            requested=set(q.get("variant",[]))
+            if get("all")=="yes": requested={str(v["id"]) for v in variants}
+            selected_variants=[v for v in variants if str(v["id"]) in requested]
+            if not selected_variants or len(selected_variants)!=len(requested) or len(selected_variants)>50: return fail("Choose 1–50 available variants. For larger selections choose a smaller set.")
+            variant=selected_variants[0]
             name=get("name").strip()
             if not art or not variant or not name or len(name)>120: return fail("Choose valid art, variant and name.")
             try:
                 price=Decimal(get("price"))
-                cost=Decimal(str(variant["price"]))
+                cost=max(Decimal(str(v["price"])) for v in selected_variants)
                 if not price.is_finite() or not cost.is_finite() or price<cost or price>1000 or price<=0: raise ValueError()
                 price=price.quantize(Decimal("0.01"))
                 if price<cost: raise ValueError()
             except Exception: return fail("Enter a price at or above the blank cost, up to 1000.")
-            plan={"target":int(target),"store":dest,"source_store":store,"art":int(art["id"]) if str(art["id"]).isdigit() else "upload","variant":int(variant["id"]),"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
+            plan={"target":int(target),"store":dest,"source_store":store,"art":int(art["id"]) if str(art["id"]).isdigit() else "upload","variant":int(variant["id"]),"variants":[int(v["id"]) for v in selected_variants],"placement":files[0]["id"],"name":name,"price":str(price),"exp":int(time.time())+900}
             raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
             sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
-            b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(variant["name"])+"<br>Destination: "+esc(next((x.get("name") for x in stores if str(x["id"])==dest),dest))+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
+            b+="<div class=notice><h2>Review product proposal</h2><p>"+esc(name)+"<br>"+esc(len(selected_variants))+" selected variants<br>Destination: "+esc(next((x.get("name") for x in stores if str(x["id"])==dest),dest))+"<br>Placement: "+esc(plan["placement"])+"<br>Art: "+esc(art.get("filename"))+" ("+esc(art["width"])+" × "+esc(art["height"])+" px)<br>Retail: "+esc(price)+" "+esc(product.get("currency",""))+" · Blank cost: "+esc(cost)+"<br>Difference before shipping, taxes, fees and extra print costs: "+esc(price-cost)+"</p>"
+            b+="<table><tr><th>Selected variant</th><th>Blank cost</th><th>Retail</th></tr>"
+            for v in selected_variants: b+="<tr><td>"+esc(v["name"])+"</td><td>"+esc(v["price"])+"</td><td>"+esc(price)+"</td></tr>"
+            b+="</table><p>Cost shown above is the highest selected blank cost; difference is the minimum before expenses.</p>"
             image=art.get("preview_url") or art.get("thumbnail_url") or ""
             if image.startswith("https://"): b+="<img style='max-width:100%;max-height:300px' src='"+esc(image)+"' alt='Source artwork'>"
             b+="<p>Original art only, not a fitted mockup. Check cropping, resolution, placement and rights. Creation adds a synced product to a compatible Printful API store, not necessarily a private draft or public listing.</p>"
             b+="<h2>Listing copy</h2><p>"+esc(name)+" — original EMTizzle AI artwork on "+esc(variant["name"])+". A little glitchcore for everyday life. Review the actual mockup and product specifications before listing.</p><form method=post action='/studio/mockup'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Generate Printful mockup</button></form>"
             b+="</div>"
             return self.reply(200,b)
-        b+="<h2>Remix workbench</h2><p>One variant per proposal. Select an original print file, not a product thumbnail.</p><div class=grid>"
+        b+="<h2>Remix workbench</h2><p>Select sizes and colors for one product. One retail price applies to all selected variants; check the cost of each.</p><div class=grid>"
         for f in list(arts.values())[:24]:
             if f["id"]=="upload": continue
             image=f.get("preview_url") or f.get("thumbnail_url") or ""
@@ -326,10 +333,10 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in (("store",store),("dest",dest),("source",source),("target",target),("saved",get("saved"))): b+="<input type=hidden name='"+k+"' value='"+esc(v)+"'>"
         b+="<label>Artwork<br><select name=art>"
         for f in arts.values(): b+="<option value='"+esc(f["id"])+"'>"+esc(f.get("filename") or "Art")+" / "+esc(f["id"])+"</option>"
-        b+="</select></label><label>Variant<br><select name=variant>"
-        for v in variants: b+="<option value='"+esc(v["id"])+"'>"+esc(v["name"])+" — "+esc(v["price"])+" "+esc(product.get("currency",""))+"</option>"
+        b+="</select></label><fieldset style='width:100%;min-width:0;border:1px solid #503760;border-radius:12px'><legend>Sizes and colors</legend><label style='display:block;padding:10px'><input type=checkbox name=all value=yes> Select all available variants (max 50)</label>"
+        for v in variants: b+="<label style='display:block;padding:9px;border-top:1px solid #503760'><input type=checkbox name=variant value='"+esc(v["id"])+"'> "+esc(v["name"])+" — "+esc(v["price"])+" "+esc(product.get("currency",""))+"</label>"
         name=(str(selected.get("name",""))+" // "+str(blank.get("type_name",""))+" Remix")[:120]
-        b+="</select></label><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
+        b+="</fieldset><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
         if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload","/studio/approve-preview"): return self.reply(404,"<p>Not found.</p>")
@@ -459,7 +466,12 @@ class Handler(BaseHTTPRequestHandler):
             pw,ph=max(1,round(w*scale)),max(1,round(h*scale))
         except Exception: return self.reply(400,b+"<p>Print area or art dimensions unavailable.</p>")
         position={"area_width":aw,"area_height":ah,"width":pw,"height":ph,"top":(ah-ph)//2,"left":(aw-pw)//2}
-        payload={"variant_ids":[plan["variant"]],"format":"jpg","width":1000,"files":[{"placement":placement,"image_url":url,"position":position}]}
+        variant_ids=plan.get("variants",[plan["variant"]])
+        for vid in variant_ids:
+            vm=next((m for m in info.get("variant_printfiles",[]) if str(m.get("variant_id"))==str(vid)),{})
+            area=vm.get("placements",{}).get(placement)
+            if area!=placements[placement]: return self.reply(400,b+"<p>Selected variants use different print areas. Choose variants with matching print areas for this batch. No product created.</p>")
+        payload={"variant_ids":variant_ids,"format":"jpg","width":1000,"files":[{"placement":placement,"image_url":url,"position":position}]}
         data,error=pf("/mockup-generator/create-task/"+str(plan["target"]),store,payload)
         if error: return self.reply(502,b+"<p>"+esc(error)+"</p>")
         task=data.get("result",{}).get("task_key")
@@ -501,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
             entry=APPROVAL_PLANS.get(ticket.get("approval",""))
         if entry and entry["task"]==ticket["task"] and entry["plan"]["store"]==ticket["store"]:
             p=entry["plan"]
-            b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · Variant "+esc(p["variant"])+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates one product variant in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><input type=hidden name=approve value=yes><button type=submit>OK — Create this product</button></form></div>"
+            b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · "+esc(len(p.get("variants",[p["variant"]])))+" variants"+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates all selected variants under one product in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><input type=hidden name=approve value=yes><button type=submit>OK — Create this product</button></form></div>"
         else: b+="<p>This preview predates the approval workflow or its session expired. Generate a new preview to enable creation.</p>"
         return self.reply(200,b)
     def approve_preview(self):
@@ -544,7 +556,8 @@ class Handler(BaseHTTPRequestHandler):
             if file.get("status")=="waiting": return self.reply(200,b+"<p>Printful is processing the saved artwork. No product has been created yet.</p>"+retry)
             if file.get("status")!="ok": return self.reply(400,b+"<p>Printful could not validate the saved artwork. No product was created.</p>")
             identity=str(file.get("hash") or entry["file_id"])
-            external="mg-"+hashlib.sha256((store+":"+identity+":"+str(p["variant"])+":"+entry["placement"]).encode()).hexdigest()[:20]
+            vids=sorted(set(p.get("variants",[p["variant"]])))
+            external="mg-"+hashlib.sha256((store+":"+identity+":"+",".join(map(str,vids))+":"+entry["placement"]).encode()).hexdigest()[:20]
             existing,err=pf("/store/products/@"+external,store)
             if not err:
                 entry["created"]=existing.get("result",{}).get("sync_product",{}).get("id") or existing.get("result",{}).get("id") or "existing"
@@ -552,13 +565,13 @@ class Handler(BaseHTTPRequestHandler):
             if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying. Direct product creation is supported for Manual orders / API stores.</p>"+retry)
             _,access_error=pf("/store/products?offset=0&limit=1",store)
             if access_error: return self.reply(400,b+"<p>Direct product endpoint unavailable: "+esc(access_error)+"</p><p>Saved artwork file "+esc(entry["file_id"])+". Your catalog remains unchanged. Check <a href='/connection'>store diagnostics</a>.</p>")
-            payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":p["variant"],"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]}]}
+            payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":vid,"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]} for vid in vids]}
             result,err=pf("/store/products",store,payload)
             if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Direct creation is supported for Manual orders / API stores. For other integrations, create the listing in your ecommerce platform.</p>"+retry)
             pid=result.get("result",{}).get("id")
             if not pid: return self.reply(502,b+"<p>Printful did not return a product ID. Check your catalog before retrying.</p>"+retry)
             entry["created"]=pid
-        return self.reply(200,b+"<h2>PRODUCT CREATED 👹</h2><p>"+esc(p["name"])+" · Printful product "+esc(pid)+" · Artwork file "+esc(entry["file_id"])+"</p><p>No order placed. Check final print placement and public listing status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
+        return self.reply(200,b+"<h2>PRODUCT CREATED 👹</h2><p>"+esc(p["name"])+" · Printful product "+esc(pid)+" · Requested variants "+esc(len(vids))+" · Artwork file "+esc(entry["file_id"])+"</p><p>No order placed. Check final print placement and public listing status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
 
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
