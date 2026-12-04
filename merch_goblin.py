@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type","text/html; charset=utf-8")
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Referrer-Policy","same-origin")
         self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         if auth: self.send_header("WWW-Authenticate",'Basic realm="Merch Goblin", charset="UTF-8"')
         self.end_headers()
@@ -388,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             entry=APPROVAL_PLANS.get(ticket.get("approval",""))
         if entry and entry["task"]==ticket["task"] and entry["plan"]["store"]==ticket["store"]:
             p=entry["plan"]
-            b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · Variant "+esc(p["variant"])+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates one product variant in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><button name=approve value=yes>OK — Create this product</button></form></div>"
+            b+="<div class=notice><h2>Ready for approval?</h2><p>"+esc(p["name"])+" · Variant "+esc(p["variant"])+" · Retail "+esc(p["price"])+" (store currency) · Store "+esc(p["store"])+"</p><p>OK saves the exact artwork used for this preview, then creates one product variant in your Printful catalog. It does not place an order or guarantee a public storefront listing. Confirm final print placement and quality in Printful before offering it for sale.</p><form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(ticket["approval"])+"'><input type=hidden name=approve value=yes><button type=submit>OK — Create this product</button></form></div>"
         else: b+="<p>This preview predates the approval workflow or its session expired. Generate a new preview to enable creation.</p>"
         return self.reply(200,b)
     def approve_preview(self):
@@ -398,17 +398,23 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=4096: raise ValueError()
             q=urllib.parse.parse_qs(self.rfile.read(n).decode())
             key=q["approval"][0]
-            if q.get("approve",[""])[0]!="yes": raise ValueError()
-            origin=self.headers.get("Origin")
-            if origin and origin!="https://merch-goblin.onrender.com": raise ValueError()
-        except Exception: return self.reply(400,b+"<p>Invalid approval.</p>")
+        except Exception: return self.reply(400,b+"<p>The approval form was incomplete. Return to your mockup and press OK again.</p>")
+        if q.get("approve",[""])[0]!="yes": return self.reply(400,b+"<p>Approval confirmation missing. Return to your mockup and press OK.</p>")
+        origin=self.headers.get("Origin","")
+        site=self.headers.get("Sec-Fetch-Site","")
+        # no-referrer can cause a same-origin mobile POST to carry Origin: null.
+        # Require the private, random, expiring approval key as well as the authenticated session.
+        if site in ("cross-site","same-site") or (origin not in ("","null","https://merch-goblin.onrender.com")):
+            return self.reply(403,b+"<p>Approval must come from Merch Goblin itself. Open the studio in Chrome.</p>")
+        if len(key)!=43 or not re.fullmatch(r"[A-Za-z0-9_-]{43}",key):
+            return self.reply(400,b+"<p>Approval key is invalid. Generate a new preview.</p>")
         with CREATE_LOCK:
             with UPLOAD_LOCK:
                 prune_art()
                 entry=APPROVAL_PLANS.get(key)
             if not entry: return self.reply(400,b+"<p>Approval session expired. Generate a fresh mockup.</p>")
             p=entry["plan"]; store=p["store"]
-            retry="<form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(key)+"'><button name=approve value=yes>Check and finish approved product</button></form>"
+            retry="<form method=post action='/studio/approve-preview'><input type=hidden name=approval value='"+esc(key)+"'><input type=hidden name=approve value=yes><button type=submit>Check and finish approved product</button></form>"
             if entry.get("created"):
                 return self.reply(200,b+"<p>Already created. Printful ID "+esc(entry["created"])+"</p><a href='/?store="+esc(store)+"'>Catalog</a>")
             task_data,err=pf("/mockup-generator/task?"+urllib.parse.urlencode({"task_key":entry["task"]}),store)
