@@ -7,12 +7,18 @@ from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TOKEN = os.getenv("PRINTFUL_API_TOKEN", "")
+SOURCE_TOKEN = os.getenv("PRINTFUL_SOURCE_TOKEN", "")
+SOURCE_STORE = "14311754"
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
 def esc(x): return html.escape(str(x if x is not None else ""), quote=True)
-def pf(path, store="", payload=None):
+def pf(path, store="", payload=None, token_override=None):
+    token=token_override or TOKEN
+    if SOURCE_TOKEN and store==SOURCE_STORE:
+        if payload is not None: return {}, "The TikTok artwork source is read-only."
+        token=SOURCE_TOKEN
     headers = {"Accept":"application/json", "User-Agent":"EMTizzle-Merch-Goblin/3.1"}
     public_catalog=path.split("?")[0]=="/products" or path.startswith("/products/")
-    if not public_catalog: headers["Authorization"]="Bearer "+TOKEN
+    if not public_catalog: headers["Authorization"]="Bearer "+token
     if store and not public_catalog: headers["X-PF-Store-Id"] = store
     try:
         if payload is not None: headers["Content-Type"]="application/json"
@@ -28,11 +34,25 @@ def pf(path, store="", payload=None):
             detail=str(err.get("message") if isinstance(err,dict) else err or "") 
             if not detail or detail=="None": detail=body.get("result","") if isinstance(body.get("result"),str) else ""
             detail=re.sub(r"https?://\S+|Bearer\s+\S+","[redacted]",detail,flags=re.I)
-            if TOKEN: detail=detail.replace(TOKEN,"[redacted]")
+            for secret in (TOKEN,SOURCE_TOKEN):
+                if secret: detail=detail.replace(secret,"[redacted]")
             detail=" ".join(detail.split())[:350]
         except Exception: pass
         return {}, "Printful returned HTTP "+str(e.code)+". Endpoint: "+path.split("?")[0]+". "+(detail or "No additional API error message.")
     except Exception: return {}, "Printful could not be reached. Try again."
+def connected_stores():
+    data,err=pf("/stores")
+    if not SOURCE_TOKEN: return data,err
+    old,old_err=pf("/stores",token_override=SOURCE_TOKEN)
+    primary=data.get("result",[])
+    secondary=old.get("result",[])
+    if not isinstance(primary,list): primary=[]
+    if not isinstance(secondary,list): secondary=[]
+    merged={str(x["id"]):x for x in primary}
+    for x in secondary:
+        if str(x["id"])==SOURCE_STORE: merged[SOURCE_STORE]=x
+    return {"result":list(merged.values())}, err or old_err
+
 def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
     *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
@@ -129,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             body="<div class=nav><a href='"+esc(url(store=store))+"'>← Catalog</a></div><h2>"+esc(product.get("name"))+"</h2><table><tr><th>Variant</th><th>Retail price</th></tr>"
             for v in result.get("sync_variants",[]): body+="<tr><td>"+esc(v.get("name"))+"</td><td>"+esc(v.get("currency"))+" "+esc(v.get("retail_price") or "Not set")+"</td></tr>"
             return self.reply(200,body+"</table>")
-        stores_data,stores_error=pf("/stores")
+        stores_data,stores_error=connected_stores()
         stores=stores_data.get("result",[])
         if not isinstance(stores,list): stores=[]
         if not store and stores: store=str(stores[0].get("id",""))
@@ -159,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         def fail(msg): return self.reply(400,"<div class=notice>"+esc(msg)+"</div><a href='/studio'>Back to Studio</a>")
         store=get("store")
         if store and not store.isdigit(): return fail("Invalid store.")
-        sd,_=pf("/stores")
+        sd,_=connected_stores()
         stores=sd.get("result",[])
         if not isinstance(stores,list): stores=[]
         if not store and stores: store=str(next((x for x in stores if str(x.get("type","")).lower()=="tiktok"),stores[0])["id"])
@@ -193,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         b+="</select></label><label>Manufacturing destination<br><select name=dest required><option value=''>Select API store</option>"
         for x in stores:
             sid=str(x["id"])
+            if sid==SOURCE_STORE: continue
             b+="<option value='"+esc(sid)+"'"+(" selected" if sid==dest else "")+">"+esc(x.get("name"))+" ("+esc(x.get("type"))+")</option>"
         b+="</select></label><button name=switch value=yes>Switch stores</button></form><form method=get action='/studio'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=dest value='"+esc(dest)+"'><label>Artwork source<br><select name=source>"
         b+="<option value='upload'"+(" selected" if source=="upload" else "")+">Upload new artwork / saved file</option>"
@@ -227,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         files=[f for f in product.get("files",[]) if f.get("id") in ("default","front")]
         if not arts or not variants or not files: return self.reply(200,b+"<p>No reusable PNG/JPEG print art, eligible variants or simple placement for this pair. Try another combination.</p>")
         if get("art"):
-            if not dest: return fail("Choose your new API store as manufacturing destination first.")
+            if not dest or dest==SOURCE_STORE: return fail("Choose your new API store as manufacturing destination first. TikTok is read-only.")
             _,access_error=pf("/store/products?offset=0&limit=1",dest)
             if access_error: return fail("Destination does not support direct product creation: "+access_error)
             art=arts.get(get("art"))
@@ -303,8 +324,8 @@ class Handler(BaseHTTPRequestHandler):
         if error: b+="<p>"+esc(error)+"</p>"
         for scope in data.get("result",{}).get("scopes",[]):
             b+="<p>"+esc(scope.get("display_name"))+" · "+esc(scope.get("scope"))+"</p>"
-        sd,se=pf("/stores")
-        b+="<h2>Store access</h2>"
+        sd,se=connected_stores()
+        b+="<h2>Store access</h2><p>Separate TikTok source token: "+("configured" if SOURCE_TOKEN else "not configured (optional if your main token sees both stores)")+"</p>"
         if se: b+="<p>"+esc(se)+"</p>"
         for store in sd.get("result",[]):
             sid=str(store.get("id",""))
