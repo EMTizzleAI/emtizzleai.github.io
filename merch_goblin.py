@@ -17,7 +17,7 @@ def pf(path, store="", payload=None, token_override=None):
         if payload is not None: return {}, "The TikTok artwork source is read-only."
         token=SOURCE_TOKEN
     headers = {"Accept":"application/json", "User-Agent":"EMTizzle-Merch-Goblin/3.1"}
-    public_catalog=path.split("?")[0]=="/products" or path.startswith("/products/")
+    public_catalog=path.split("?")[0]=="/products" or path.startswith("/products/") or path.startswith("/variants/")
     if not public_catalog: headers["Authorization"]="Bearer "+token
     if store and not public_catalog: headers["X-PF-Store-Id"] = store
     try:
@@ -150,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
         if parsed.path=="/catalog-preview": return self.catalog_preview_frame(urllib.parse.parse_qs(parsed.query))
+        if parsed.path=="/expand": return self.expand_variants(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/connection": return self.connection_diagnostics()
         if parsed.path=="/mockup": return self.mockup_status(urllib.parse.parse_qs(parsed.query))
@@ -171,6 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             body="<div class=nav><a href='"+esc(url(store=store))+"'>← Catalog</a></div><h2>"+esc(product.get("name"))+"</h2><table><tr><th>Variant</th><th>Retail price</th></tr>"
             for v in result.get("sync_variants",[]): body+="<tr><td>"+esc(v.get("name"))+"</td><td>"+esc(v.get("currency"))+" "+esc(v.get("retail_price") or "Not set")+"</td></tr>"
             body+="</table><div class=card style='max-width:420px;margin-top:18px'>"+catalog_preview(result,product.get("thumbnail_url") or "")+"</div>"
+            if store and store!=SOURCE_STORE: body+="<div class=nav><a class=button href='/expand?"+esc(urllib.parse.urlencode({"store":store,"product":prod}))+"'>Add sizes / colors</a></div>"
             return self.reply(200,body)
 
         stores_data,stores_error=connected_stores()
@@ -339,12 +341,13 @@ class Handler(BaseHTTPRequestHandler):
         b+="</fieldset><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
-        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload","/studio/approve-preview"): return self.reply(404,"<p>Not found.</p>")
+        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload","/studio/approve-preview","/expand"): return self.reply(404,"<p>Not found.</p>")
         if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
         if self.path=="/studio/mockup-upload": return self.upload_mockup()
         if self.path=="/studio/approve-preview": return self.approve_preview()
+        if self.path=="/expand": return self.expand_submit()
         try:
             length=int(self.headers.get("Content-Length","0"))
             if length<1 or length>16000: raise ValueError()
@@ -572,6 +575,101 @@ class Handler(BaseHTTPRequestHandler):
             if not pid: return self.reply(502,b+"<p>Printful did not return a product ID. Check your catalog before retrying.</p>"+retry)
             entry["created"]=pid
         return self.reply(200,b+"<h2>PRODUCT CREATED 👹</h2><p>"+esc(p["name"])+" · Printful product "+esc(pid)+" · Requested variants "+esc(len(vids))+" · Artwork file "+esc(entry["file_id"])+"</p><p>No order placed. Check final print placement and public listing status in Printful.</p><a class=button href='/?store="+esc(store)+"'>View catalog</a>")
+
+
+    def expand_variants(self,q):
+        def get(k,d=""): return q.get(k,[d])[0]
+        store,pid=get("store"),get("product")
+        b="<div class=nav><a href='/'>← Catalog</a></div><h2>Add sizes / colors</h2>"
+        def fail(msg): return self.reply(400,b+"<p>"+esc(msg)+"</p>")
+        if not store.isdigit() or store==SOURCE_STORE or not pid.isdigit(): return fail("Choose a product in your manufacturing store.")
+        data,err=pf("/store/products/"+pid,store)
+        if err: return fail(err)
+        result=data.get("result",{})
+        existing=result.get("sync_variants",[])
+        if not existing: return fail("No existing variant to copy.")
+        base=existing[0]
+        catalog_id=base.get("variant_id")
+        if not catalog_id: return fail("Existing variant has no Printful catalog ID.")
+        data,err=pf("/products/variant/"+str(catalog_id))
+        if err: return fail(err)
+        target=data.get("result",{}).get("product",{}).get("id")
+        if not target: return fail("Could not identify blank product.")
+        base_files=[f for f in base.get("files",[]) if f.get("type") in ("default","front","back") and f.get("id") and f.get("status")=="ok"]
+        other_files=[f for f in base.get("files",[]) if f.get("type") not in ("default","front","back","preview","mockup")]
+        if other_files or len(base_files)!=1: return fail("Expansion supports one standard print file. Use Printful for complex products.")
+        f=base_files[0]
+        data,err=pf("/mockup-generator/printfiles/"+str(target),store)
+        if err: return fail(err)
+        info=data.get("result",{})
+        maps={str(m["variant_id"]):m.get("placements",{}) for m in info.get("variant_printfiles",[])}
+        placement=f["type"]
+        def area(vid):
+            m=maps.get(str(vid),{})
+            return m.get(placement,m.get("front") if placement=="default" else None)
+        base_area=area(catalog_id)
+        if base_area is None: return fail("Cannot verify original print area.")
+        data,err=pf("/products/"+str(target))
+        if err: return fail(err)
+        used={str(v.get("variant_id")) for v in existing}
+        eligible=[v for v in data.get("result",{}).get("variants",[]) if str(v["id"]) not in used and v.get("in_stock") is not False and v.get("price") is not None and area(v["id"])==base_area]
+        b+="<h3>"+esc(result.get("sync_product",{}).get("name"))+"</h3><p>Existing variants: "+esc(len(existing))+". Add compatible variants using the original saved artwork. Existing variants and prices will not change. Review each color in Printful before selling.</p>"
+        if not eligible: return self.reply(200,b+"<p>No additional eligible variants found.</p>")
+        if get("review")=="yes":
+            ids=set(q.get("variant",[]))
+            if get("all")=="yes": ids={str(v["id"]) for v in eligible}
+            chosen=[v for v in eligible if str(v["id"]) in ids]
+            if not chosen or len(chosen)!=len(ids) or len(chosen)>50: return fail("Select 1–50 available variants.")
+            try:
+                price=Decimal(get("price")).quantize(Decimal("0.01"))
+                cost=max(Decimal(str(v["price"])) for v in chosen)
+                if not price.is_finite() or price<cost or price<=0 or price>1000: raise ValueError()
+            except Exception: return fail("Set a retail price at least equal to the highest selected blank cost.")
+            spec={"id":int(f["id"]),"type":placement}
+            if isinstance(f.get("position"),dict): spec["position"]=f["position"]
+            plan={"store":store,"pid":pid,"base":str(base.get("id")),"file":spec,"variants":[int(v["id"]) for v in chosen],"price":str(price),"exp":int(time.time())+900}
+            raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
+            sig=hmac.new(PASSWORD.encode(),("expand:"+raw).encode(),hashlib.sha256).hexdigest()
+            b+="<table><tr><th>New variant</th><th>Blank cost</th><th>Retail</th></tr>"
+            for v in chosen: b+="<tr><td>"+esc(v["name"])+"</td><td>"+esc(v["price"])+"</td><td>"+esc(price)+"</td></tr>"
+            b+="</table><p>Original placement is reused if returned by Printful; otherwise verify final placement manually. No new mockups generated here.</p><form method=post action='/expand'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input type=hidden name=approve value=yes><button type=submit>OK — Add "+str(len(chosen))+" variants</button></form>"
+            return self.reply(200,b)
+        b+="<form method=get action='/expand'><input type=hidden name=store value='"+esc(store)+"'><input type=hidden name=product value='"+esc(pid)+"'><input type=hidden name=review value=yes><fieldset style='width:100%;min-width:0'><legend>Additional variants</legend><label style='display:block'><input type=checkbox name=all value=yes> All compatible variants (max 50)</label>"
+        for v in eligible: b+="<label style='display:block;padding:10px'><input type=checkbox name=variant value='"+esc(v["id"])+"'> "+esc(v["name"])+" — "+esc(v["price"])+"</label>"
+        b+="</fieldset><label>Retail price for new variants<br><input type=number name=price step=0.01 min=0.01 max=1000 required></label><button>Review additions</button></form>"
+        return self.reply(200,b)
+    def expand_submit(self):
+        b="<h2>Variant expansion</h2>"
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=16000: raise ValueError()
+            q=urllib.parse.parse_qs(self.rfile.read(n).decode())
+            if q.get("approve",[""])[0]!="yes": raise ValueError()
+            if self.headers.get("Sec-Fetch-Site","") in ("cross-site","same-site") or self.headers.get("Origin","") not in ("","null","https://merch-goblin.onrender.com"): raise ValueError()
+            raw,sig=q["plan"][0].split(".",1)
+            expected=hmac.new(PASSWORD.encode(),("expand:"+raw).encode(),hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig,expected): raise ValueError()
+            p=json.loads(base64.urlsafe_b64decode(raw))
+            if p["exp"]<time.time() or p["store"]==SOURCE_STORE: raise ValueError()
+        except Exception: return self.reply(400,b+"<p>Invalid or expired approval.</p>")
+        store,pid=p["store"],p["pid"]
+        link="/?"+urllib.parse.urlencode({"store":store,"product":pid})
+        back="<a class=button href='"+esc(link)+"'>View product</a>"
+        with CREATE_LOCK:
+            data,err=pf("/store/products/"+pid,store)
+            if err: return self.reply(502,b+"<p>"+esc(err)+"</p>"+back)
+            existing=data.get("result",{}).get("sync_variants",[])
+            base=next((v for v in existing if str(v.get("id"))==p["base"]),{})
+            if not any(str(f.get("id"))==str(p["file"]["id"]) and f.get("type")==p["file"]["type"] for f in base.get("files",[])): return self.reply(400,b+"<p>Original variant artwork changed. Review again.</p>"+back)
+            used={str(v.get("variant_id")) for v in existing}
+            added=[]; skipped=[]
+            for vid in p["variants"]:
+                if str(vid) in used: skipped.append(vid); continue
+                payload={"variant_id":vid,"retail_price":p["price"],"files":[p["file"]]}
+                res,err=pf("/store/products/"+pid+"/variants",store,payload)
+                if err: return self.reply(502,b+"<p>Added "+str(len(added))+" before an error. Remaining variants were not attempted: "+esc(err)+"</p><p>Review product before retrying. Existing variants were not deleted.</p>"+back)
+                added.append(vid)
+        return self.reply(200,b+"<h2>VARIANTS ADDED 👹</h2><p>"+str(len(added))+" added · "+str(len(skipped))+" already present. No order placed.</p>"+back)
 
     def log_message(self, format, *args): pass
 ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
