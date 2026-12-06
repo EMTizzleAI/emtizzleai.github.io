@@ -8,11 +8,17 @@ from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TOKEN = os.getenv("PRINTFUL_API_TOKEN", "")
 SOURCE_TOKEN = os.getenv("PRINTFUL_SOURCE_TOKEN", "")
+TEMPLATE_TOKEN = os.getenv("PRINTFUL_TEMPLATE_TOKEN", "")
 SOURCE_STORE = "14311754"
 PASSWORD = os.getenv("MERCH_GOBLIN_PASSWORD", "")
 def esc(x): return html.escape(str(x if x is not None else ""), quote=True)
 def pf(path, store="", payload=None, token_override=None, method=None):
     token=token_override or TOKEN
+    if path.split("?")[0]=="/product-templates" or path.startswith("/product-templates/"):
+        if payload is not None or (method and method.upper()!="GET"):
+            return {}, "Template archive is read-only."
+        token=TEMPLATE_TOKEN or token
+        store=""
     if SOURCE_TOKEN and store==SOURCE_STORE:
         if payload is not None: return {}, "The TikTok artwork source is read-only."
         token=SOURCE_TOKEN
@@ -34,7 +40,7 @@ def pf(path, store="", payload=None, token_override=None, method=None):
             detail=str(err.get("message") if isinstance(err,dict) else err or "") 
             if not detail or detail=="None": detail=body.get("result","") if isinstance(body.get("result"),str) else ""
             detail=re.sub(r"https?://\S+|Bearer\s+\S+","[redacted]",detail,flags=re.I)
-            for secret in (TOKEN,SOURCE_TOKEN):
+            for secret in (TOKEN,SOURCE_TOKEN,TEMPLATE_TOKEN):
                 if secret: detail=detail.replace(secret,"[redacted]")
             detail=" ".join(detail.split())[:350]
         except Exception: pass
@@ -393,14 +399,14 @@ class Handler(BaseHTTPRequestHandler):
         _,err=pf("/products")
         b+="<h2>Public blank catalog</h2><p>"+esc(err or "OK")+"</p>"
         _,err=pf("/product-templates?offset=0&limit=1")
-        b+="<h2>Account template access</h2><p>"+esc(err or "OK")+"</p><p>Templates require Account (all stores) access, not just store-level permissions. No order or payment permissions needed.</p>"
+        b+="<h2>Account template access</h2><p>Separate template token: "+("configured" if TEMPLATE_TOKEN else "not configured; using primary token")+"</p><p>"+esc(err or "OK")+"</p><p>Templates require Account (all stores) access, not just store-level permissions. No order or payment permissions needed.</p>"
         return self.reply(200,b)
     def templates(self,q):
         try: offset=max(0,min(10000,int(q.get("offset",["0"])[0])))
         except ValueError: offset=0
         data,error=pf("/product-templates?"+urllib.parse.urlencode({"limit":30,"offset":offset}))
         b="<div class=nav><a href='/'>← Catalog</a></div><h2>Printful template archive</h2><p>Templates are separate from synced products. This view is read-only.</p>"
-        if error: return self.reply(200,b+"<p>"+esc(error)+"</p>")
+        if error: return self.reply(200,b+"<p>"+esc(error)+"</p><p>Configure PRINTFUL_TEMPLATE_TOKEN in Render with account-level product_templates/read access. Never enter the token into this page.</p>")
         items=data.get("result",{}).get("items",[])
         total=data.get("paging",{}).get("total",len(items))
         b+="<p>"+esc(total)+" templates reported</p><div class=grid>"
