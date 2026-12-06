@@ -168,6 +168,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path=="/replace-art": return self.replace_art(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/expand": return self.expand_variants(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/templates": return self.templates(urllib.parse.parse_qs(parsed.query))
+        if parsed.path=="/template": return self.template_detail(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/connection": return self.connection_diagnostics()
         if parsed.path=="/mockup": return self.mockup_status(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/studio": return self.studio(urllib.parse.parse_qs(parsed.query))
@@ -415,18 +416,67 @@ class Handler(BaseHTTPRequestHandler):
         try: offset=max(0,min(10000,int(q.get("offset",["0"])[0])))
         except ValueError: offset=0
         data,error=pf("/product-templates?"+urllib.parse.urlencode({"limit":30,"offset":offset}))
-        b="<div class=nav><a href='/'>← Catalog</a></div><h2>Printful template archive</h2><p>Templates are separate from synced products. This view is read-only.</p>"
+        b="<div class=nav><a href='/'>← Catalog</a></div><h2>Printful template archive</h2><p>Tap a design to inspect its product, sizes, colors and print placements. Your original templates remain unchanged.</p>"
         if error: return self.reply(200,b+"<p>"+esc(error)+"</p><p>Configure PRINTFUL_TEMPLATE_TOKEN in Render with account-level product_templates/read access. Never enter the token into this page.</p>")
         items=data.get("result",{}).get("items",[])
         total=data.get("paging",{}).get("total",len(items))
         b+="<p>"+esc(total)+" templates reported</p><div class=grid>"
         for t in items:
             image=t.get("mockup_file_url") or ""
-            b+="<article class=card>"+("<img loading=lazy src='"+esc(image)+"' alt='Template preview'>" if image.startswith("https://") else "")+"<h3>"+esc(t.get("title"))+"</h3><p>Template "+esc(t.get("id"))+" · "+esc(len(t.get("available_variant_ids",[])))+" variants</p></article>"
+            tid=str(t.get("id",""))
+            card=("<img loading=lazy src='"+esc(image)+"' alt='Template preview'>" if image.startswith("https://") else "")+"<h3>"+esc(t.get("title"))+"</h3><p>Template "+esc(tid)+" · "+esc(len(t.get("available_variant_ids") or []))+" variants</p>"
+            if tid.isdigit():
+                link="/template?"+urllib.parse.urlencode({"id":tid,"offset":offset})
+                b+="<a class=card href='"+esc(link)+"' style='display:block;text-decoration:none;color:inherit'>"+card+"<span class=button style='width:100%;text-align:center'>Open design →</span></a>"
+            else: b+="<article class=card>"+card+"</article>"
         b+="</div><div class=nav>"
         if offset: b+="<a class=button href='/templates?offset="+str(max(0,offset-30))+"'>Previous</a>"
         if offset+len(items)<total and items: b+="<a class=button href='/templates?offset="+str(offset+30)+"'>Next</a>"
         return self.reply(200,b+"</div>")
+    def template_detail(self,q):
+        tid=q.get("id",[""])[0]
+        offset=q.get("offset",["0"])[0]
+        if not offset.isdigit(): offset="0"
+        b="<div class=nav><a href='/templates?offset="+esc(offset)+"'>← Template archive</a></div>"
+        if not tid.isdigit(): return self.reply(400,b+"<p>Invalid template ID.</p>")
+        data,error=pf("/product-templates/"+tid)
+        if error: return self.reply(502,b+"<div class=notice>"+esc(error)+"</div>")
+        t=data.get("result",{})
+        if not isinstance(t,dict): return self.reply(502,b+"<p>Template details unavailable.</p>")
+        target=str(t.get("product_id") or "")
+        ids={str(v) for v in (t.get("available_variant_ids") or [])}
+        title=t.get("title") or "Printful template"
+        b+="<h2>"+esc(title)+"</h2><p>Template "+esc(tid)+" · "+str(len(ids))+" saved variants</p>"
+        image=t.get("mockup_file_url") or ""
+        if isinstance(image,str) and image.startswith("https://"):
+            b+="<div class=card style='max-width:480px'><img src='"+esc(image)+"' alt='Saved template mockup'><small>TEMPLATE MOCKUP · NOT ORIGINAL PRINT ART</small></div>"
+        placements=[p for p in (t.get("placements") or []) if isinstance(p,dict)]
+        if placements:
+            b+="<h3>Print placements</h3><ul>"
+            for p in placements:
+                b+="<li>"+esc(p.get("display_name") or p.get("placement"))+" · "+esc(p.get("technique_display_name") or p.get("technique_key") or "Technique not specified")+"</li>"
+            b+="</ul>"
+        if not target.isdigit(): return self.reply(200,b+"<p>No catalog blank ID returned for this template.</p>")
+        data,error=pf("/products/"+target)
+        if error: return self.reply(200,b+"<p>"+esc(error)+"</p>")
+        result=data.get("result",{})
+        product=result.get("product",{})
+        b+="<h3>Catalog product</h3><p>"+esc(product.get("title") or target)+" · Blank ID "+esc(target)+"</p>"
+        variants=[v for v in result.get("variants",[]) if str(v.get("id")) in ids]
+        if variants:
+            b+="<h3>Saved sizes and colors</h3><table><tr><th>Variant</th><th>Blank cost</th></tr>"
+            for v in variants:
+                b+="<tr><td>"+esc(v.get("name"))+"</td><td>"+esc(v.get("price"))+" "+esc(product.get("currency",""))+"</td></tr>"
+            b+="</table>"
+        else: b+="<p>Saved variant details were not returned by the catalog.</p>"
+        supported=not product.get("is_discontinued") and any(k in str(product.get("type_name","")).lower() for k in ("t-shirt","hoodie","poster","sticker","mug","sweatshirt","tote")) and not any(k in str(product.get("title","")).lower() for k in ("embroidered","all-over","all over")) and any(f.get("id") in ("default","front") for f in product.get("files",[]))
+        b+="<div class=notice><h3>Remix this design</h3><p>Printful's template read API provides the saved mockup and variant metadata, not the editable original artwork. Use your original PNG/JPEG or a saved Printful file ID. The original template will not be modified.</p>"
+        if supported:
+            link="/studio?"+urllib.parse.urlencode({"source":"upload","target":target})
+            b+="<a class=button href='"+esc(link)+"'>Use this blank in Design Studio →</a><p>Select variants and retail price, review the proposal, then tap Edit size / placement to open the artwork editor.</p>"
+        else: b+="<p>This blank is outside Goblin's current simple-print editor support. Edit embroidery, all-over print and complex products in Printful Design Maker.</p>"
+        return self.reply(200,b+"</div>")
+
     def placement_editor(self,plan):
         b="<div class=nav><a href='/studio'>← Studio</a></div><h2>Artwork placement editor</h2>"
         def fail(msg): return self.reply(400,b+"<div class=notice>"+esc(msg)+"</div>")
