@@ -84,6 +84,7 @@ def page(body):
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Merch Goblin // EMTizzle AI</title><style>
     *{box-sizing:border-box}body{margin:0;background:#100c19;color:#eee9f8;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:22px}header{border-bottom:1px solid #4d315e;padding:24px 0}small,.tag{color:#b6ff73;letter-spacing:.12em}h1{font-size:clamp(36px,8vw,70px);line-height:1;margin:14px 0;color:#ff64d5;text-shadow:0 0 24px #ac247b}h2{color:#c7ff94}p{line-height:1.5;color:#c8bfd8}a{color:#b6ff73}button,input,select,.button{font:inherit;padding:12px;border:1px solid #7e4c8c;border-radius:10px;background:#21162d;color:#fff;max-width:100%}button,.button{background:#beff81;color:#181321;font-weight:bold;text-decoration:none;display:inline-block}form{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;min-width:0}form>label{min-width:0;max-width:100%;overflow-wrap:anywhere}select,input[type=file]{max-width:100%;min-width:0}fieldset{min-width:0;max-width:100%}h2,h3{overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px}.card,.notice{background:#1b1327;border:1px solid #503760;border-radius:15px;padding:14px;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#302439;border-radius:9px}.card h3{font-size:16px}footer{padding:26px 0;color:#aa9ab8}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #503760} .nav{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}
     </style><main><header><small>EMTIZZLE AI // GOBLIN HQ</small><h1>MERCH GOBLIN</h1><p>👹 Your mobile merchandise command center.</p><span class="tag">STUDIO MODE · HUMAN CONTROLLED</span></header>"""+body+"""<footer>NO ORDERS OR PAYMENTS · PRODUCT CREATION REQUIRES APPROVAL</footer></main></html>"""
+EDITOR_JS = "(()=>{\nconst $=id=>document.getElementById(id), root=$('art-editor'), form=$('editor-form'), canvas=$('editor-preview'), ctx=canvas.getContext('2d'), input=$('original-art'), scale=$('editor-scale'), x=$('editor-x'), y=$('editor-y'), status=$('editor-status'), submit=$('editor-submit');\nconst aw=+root.dataset.width, ah=+root.dataset.height, dpi=+root.dataset.dpi;\nlet art=null,busy=false,drag=null,seq=0;\ncanvas.width=Math.max(1,Math.round(600*aw/Math.max(aw,ah)));canvas.height=Math.max(1,Math.round(600*ah/Math.max(aw,ah)));\nfunction geo(){const f=Math.min(aw/art.width,ah/art.height)*Number(scale.value)/100,w=Math.max(1,Math.min(aw,Math.round(art.width*f))),h=Math.max(1,Math.min(ah,Math.round(art.height*f)));return {w,h,l:Math.round((aw-w)*x.value/100),t:Math.round((ah-h)*y.value/100)};}\nfunction paint(){for(const k of ['scale','x','y'])$(k+'-value').textContent=$('editor-'+k).value+'%';ctx.clearRect(0,0,canvas.width,canvas.height);if(!art)return;const p=geo();ctx.drawImage(art,p.l*canvas.width/aw,p.t*canvas.height/ah,p.w*canvas.width/aw,p.h*canvas.height/ah);const d=Math.floor(dpi*Math.min(art.width/p.w,art.height/p.h));status.textContent=p.w+' × '+p.h+' px; offset '+p.l+', '+p.t+(d?' · estimated source resolution '+d+' DPI'+(d<dpi?' (below target)':''):'');}\ninput.addEventListener('change',async()=>{const id=++seq;if(art)art.close();art=null;submit.disabled=true;paint();const f=input.files[0];if(!f||f.size>10485760||!['image/png','image/jpeg'].includes(f.type)){status.textContent='Choose original PNG/JPEG under 10 MB.';return;}try{const a=await createImageBitmap(f);if(id!==seq){a.close();return;}if(a.width*a.height>40000000){a.close();throw Error();}art=a;scale.value=100;x.value=y.value=50;paint();submit.disabled=false;}catch(e){if(id===seq)status.textContent='Image could not be decoded. Try a smaller PNG/JPEG in Chrome.';}});\nfor(const c of [scale,x,y])c.addEventListener('input',paint);\n$('editor-center').onclick=()=>{x.value=y.value=50;paint();};\n$('editor-reset').onclick=()=>{scale.value=100;x.value=y.value=50;paint();};\ncanvas.onpointerdown=e=>{if(!art||busy)return;const p=geo(),r=canvas.getBoundingClientRect(),px=(e.clientX-r.left)*aw/r.width,py=(e.clientY-r.top)*ah/r.height;if(px<p.l||px>p.l+p.w||py<p.t||py>p.t+p.h)return;drag={id:e.pointerId,dx:px-p.l,dy:py-p.t};canvas.setPointerCapture(e.pointerId);};\ncanvas.onpointermove=e=>{if(!drag||drag.id!==e.pointerId||!art||busy)return;const r=canvas.getBoundingClientRect(),p=geo(),clamp=v=>Math.max(0,Math.min(100,Math.round(v)));if(aw>p.w)x.value=clamp(100*((e.clientX-r.left)*aw/r.width-drag.dx)/(aw-p.w));if(ah>p.h)y.value=clamp(100*((e.clientY-r.top)*ah/r.height-drag.dy)/(ah-p.h));paint();};\nfor(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,()=>{drag=null;});\nform.addEventListener('submit',e=>{e.preventDefault();if(!art||busy||!form.reportValidity())return;busy=true;submit.disabled=true;input.disabled=true;status.textContent='Preparing print file…';const fail=m=>{busy=false;submit.disabled=false;input.disabled=false;status.textContent=m;};try{const out=document.createElement('canvas');out.width=aw;out.height=ah;const p=geo(),c=out.getContext('2d');c.imageSmoothingQuality='high';c.drawImage(art,p.l,p.t,p.w,p.h);out.toBlob(blob=>{out.width=out.height=1;if(!blob||blob.size>10485760){fail('Composed PNG exceeds 10 MB. Use simpler artwork or Printful Design Maker.');return;}try{const dt=new DataTransfer();dt.items.add(new File([blob],'goblin-positioned-art.png',{type:'image/png'}));$('composed-art').files=dt.files;form.submit();}catch(e){fail('This browser cannot upload the print file. Open in Chrome.');}},'image/png');}catch(e){fail('Could not compose print file on this device.');}});\n})();"
 CREATE_LOCK=threading.Lock()
 UPLOAD_LOCK=threading.Lock()
 TEMP_ART={}
@@ -122,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","same-origin")
-        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-src 'self'; frame-ancestors 'self'")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-src 'self'; frame-ancestors 'self'")
         if auth: self.send_header("WWW-Authenticate",'Basic realm="Merch Goblin", charset="UTF-8"')
         self.end_headers()
         self.wfile.write(page(body).encode())
@@ -155,6 +156,14 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Private studio. Sign in as goblin.</p>",True)
         if not TOKEN: return self.reply(503,"<div class=notice>Set PRINTFUL_API_TOKEN in Render to connect your catalog.</div>")
         parsed=urllib.parse.urlsplit(self.path)
+        if parsed.path=="/placement.js":
+            self.send_response(200)
+            self.send_header("Content-Type","application/javascript; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            self.wfile.write(EDITOR_JS.encode())
+            return
         if parsed.path=="/catalog-preview": return self.catalog_preview_frame(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/replace-art": return self.replace_art(urllib.parse.parse_qs(parsed.query))
         if parsed.path=="/expand": return self.expand_variants(urllib.parse.parse_qs(parsed.query))
@@ -330,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
             image=art.get("preview_url") or art.get("thumbnail_url") or ""
             if image.startswith("https://"): b+="<img style='max-width:100%;max-height:300px' src='"+esc(image)+"' alt='Source artwork'>"
             b+="<p>Original art only, not a fitted mockup. Check cropping, resolution, placement and rights. Creation adds a synced product to a compatible Printful API store, not necessarily a private draft or public listing.</p>"
-            b+="<h2>Listing copy</h2><p>"+esc(name)+" — original EMTizzle AI artwork on "+esc(variant["name"])+". A little glitchcore for everyday life. Review the actual mockup and product specifications before listing.</p><form method=post action='/studio/mockup'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Generate Printful mockup</button></form>"
+            b+="<h2>Listing copy</h2><p>"+esc(name)+" — original EMTizzle AI artwork on "+esc(variant["name"])+". A little glitchcore for everyday life. Review the actual mockup and product specifications before listing.</p><form method=post action='/studio/mockup'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Generate Printful mockup</button><button formaction='/studio/editor'>Edit size / placement</button></form>"
             b+="</div>"
             return self.reply(200,b)
         b+="<h2>Remix workbench</h2><p>Select sizes and colors for one product. One retail price applies to all selected variants; check the cost of each.</p><div class=grid>"
@@ -348,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
         b+="</fieldset><label>Product name<br><input required maxlength=120 name=name value='"+esc(name)+"'></label><label>Retail price ("+esc(product.get("currency",""))+")<br><input required type=number name=price min=0.01 max=1000 step=0.01></label><button>Review draft proposal</button></form>"
         return self.reply(200,b)
     def do_POST(self):
-        if self.path not in ("/studio/create","/studio/mockup","/studio/mockup-upload","/studio/approve-preview","/expand"): return self.reply(404,"<p>Not found.</p>")
+        if self.path not in ("/studio/create","/studio/mockup","/studio/editor","/studio/mockup-upload","/studio/approve-preview","/expand"): return self.reply(404,"<p>Not found.</p>")
         if not PASSWORD or not TOKEN: return self.reply(503,"<p>Studio locked.</p>")
         expected="Basic "+base64.b64encode(("goblin:"+PASSWORD).encode()).decode()
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()): return self.reply(401,"<p>Sign in.</p>",True)
@@ -366,6 +375,7 @@ class Handler(BaseHTTPRequestHandler):
             plan=json.loads(base64.urlsafe_b64decode(raw))
             if plan["exp"]<time.time(): raise ValueError()
         except Exception: return self.reply(400,"<p>Approval missing or expired. Review the proposal again.</p><a href='/studio'>Studio</a>")
+        if self.path=="/studio/editor": return self.placement_editor(plan)
         if self.path=="/studio/mockup": return self.start_mockup(plan)
         if self.path=="/studio/create": return self.reply(400,"<p>Use the completed mockup approval workflow to create products.</p><a href='/studio'>Studio</a>")
         store=plan["store"]
@@ -417,6 +427,43 @@ class Handler(BaseHTTPRequestHandler):
         if offset: b+="<a class=button href='/templates?offset="+str(max(0,offset-30))+"'>Previous</a>"
         if offset+len(items)<total and items: b+="<a class=button href='/templates?offset="+str(offset+30)+"'>Next</a>"
         return self.reply(200,b+"</div>")
+    def placement_editor(self,plan):
+        b="<div class=nav><a href='/studio'>← Studio</a></div><h2>Artwork placement editor</h2>"
+        def fail(msg): return self.reply(400,b+"<div class=notice>"+esc(msg)+"</div>")
+        store=plan["store"]
+        if store==SOURCE_STORE: return fail("Choose your manufacturing store.")
+        data,error=pf("/mockup-generator/printfiles/"+str(plan["target"]),store)
+        if error: return fail(error)
+        info=data.get("result",{})
+        maps={str(m["variant_id"]):m.get("placements",{}) for m in info.get("variant_printfiles",[])}
+        placement=plan["placement"]
+        first=maps.get(str(plan["variant"]),{})
+        if placement=="default" and placement not in first and "front" in first: placement="front"
+        area=first.get(placement)
+        if area is None or any(maps.get(str(v),{}).get(placement)!=area for v in plan.get("variants",[plan["variant"]])):
+            return fail("Selected variants must share a print area. Select a compatible batch.")
+        dims=next((d for d in info.get("printfiles",[]) if str(d.get("printfile_id"))==str(area)),{})
+        try:
+            aw,ah=int(dims["width"]),int(dims["height"])
+            dpi=int(dims.get("dpi") or 0)
+            if min(aw,ah)<1 or max(aw,ah)>10000 or aw*ah>24000000: raise ValueError()
+        except (TypeError,ValueError,KeyError):
+            return fail("Print area unavailable or too large for this mobile editor. Use Printful Design Maker.")
+        plan=dict(plan,composed=[aw,ah],exp=int(time.time())+1800)
+        raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
+        sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
+        b+="<p>"+esc(plan["name"])+" · "+esc(placement)+" print area · "+str(aw)+" × "+str(ah)+" px. Upload your original PNG or JPEG. Aspect ratio is preserved. This is the print area, not a garment mockup.</p>"
+        b+="<section id=art-editor class=notice data-width='"+str(aw)+"' data-height='"+str(ah)+"' data-dpi='"+str(dpi)+"'>"
+        b+="<label>Original artwork<br><input id=original-art type=file accept='image/png,image/jpeg'></label>"
+        b+="<div style='margin:16px auto;max-width:460px;width:100%;background:#ddd;background-image:conic-gradient(#aaa 25%,#ddd 0 50%,#aaa 0 75%,#ddd 0);background-size:20px 20px;border:2px dashed #ff64d5'><canvas id=editor-preview aria-label='Artwork preview in print area' style='display:block;width:100%;height:auto;touch-action:none'></canvas></div>"
+        b+="<p>Drag the art within the print area or use the sliders. Checkerboard means transparent.</p>"
+        for ident,label,low,high,value in (("scale","Size (% of maximum fit)",5,100,100),("x","Horizontal position",0,100,50),("y","Vertical position",0,100,50)):
+            b+="<label style='display:block;margin:14px 0'>"+label+" · <output id='"+ident+"-value'>"+str(value)+"%</output><br><input id='editor-"+ident+"' type=range min='"+str(low)+"' max='"+str(high)+"' value='"+str(value)+"' style='width:100%;padding:0;accent-color:#beff81'></label>"
+        b+="<div class=nav><button type=button id=editor-center>Center</button><button type=button id=editor-reset>Reset / fit</button></div><p id=editor-status role=status>Choose original artwork.</p>"
+        b+="<form id=editor-form method=post action='/studio/mockup-upload' enctype='multipart/form-data'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input id=composed-art type=file name=image hidden><label><input type=checkbox name=consent value=yes required> Allow Printful to fetch the composed artwork via a temporary, unguessable URL (up to 30 minutes).</label><button id=editor-submit disabled>Generate Printful mockup</button></form><noscript>Enable JavaScript to use the placement editor.</noscript></section><script src='/placement.js' defer></script>"
+        b+="<p>The editor creates a full-size transparent PNG with placement baked into the print file. For paper products, unprinted areas depend on the product. Review the finished Printful mockup and design before selling. No product changes until approval.</p>"
+        return self.reply(200,b)
+
     def upload_mockup(self):
         try:
             length=int(self.headers.get("Content-Length","0"))
@@ -434,6 +481,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(data)>10*1024*1024: raise ValueError()
             mime,w,h=image_info(data)
             if not (0<w<=20000 and 0<h<=20000 and w*h<=100000000): raise ValueError()
+            if plan.get("composed") and (mime!="image/png" or [w,h]!=plan["composed"]): raise ValueError()
         except Exception: return self.reply(400,"<p>Upload rejected. Choose a PNG or JPEG under 10 MB and approve the temporary transfer. If your proposal expired, review it again.</p><a href='/studio'>Studio</a>")
         key=secrets.token_urlsafe(32)
         with UPLOAD_LOCK:
@@ -475,6 +523,7 @@ class Handler(BaseHTTPRequestHandler):
             scale=min(aw/w,ah/h)
             pw,ph=max(1,round(w*scale)),max(1,round(h*scale))
         except Exception: return self.reply(400,b+"<p>Print area or art dimensions unavailable.</p>")
+        if plan.get("composed") and ([aw,ah]!=plan["composed"] or [w,h]!=[aw,ah]): return self.reply(400,b+"<p>Print area changed. Reopen the editor.</p>")
         position={"area_width":aw,"area_height":ah,"width":pw,"height":ph,"top":(ah-ph)//2,"left":(aw-pw)//2}
         variant_ids=plan.get("variants",[plan["variant"]])
         for vid in variant_ids:
@@ -579,7 +628,9 @@ class Handler(BaseHTTPRequestHandler):
             if not err.startswith("Printful returned HTTP 404"): return self.reply(502,b+"<p>Store product creation access could not be verified: "+esc(err)+"</p><p>Artwork has been saved. Check your store integration before retrying. Direct product creation is supported for Manual orders / API stores.</p>"+retry)
             _,access_error=pf("/store/products?offset=0&limit=1",store)
             if access_error: return self.reply(400,b+"<p>Direct product endpoint unavailable: "+esc(access_error)+"</p><p>Saved artwork file "+esc(entry["file_id"])+". Your catalog remains unchanged. Check <a href='/connection'>store diagnostics</a>.</p>")
-            payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":vid,"retail_price":p["price"],"files":[{"id":int(entry["file_id"]),"type":entry["placement"],"position":entry["position"]}]} for vid in vids]}
+            spec={"id":int(entry["file_id"]),"type":entry["placement"]}
+            if not p.get("composed"): spec["position"]=entry["position"]
+            payload={"sync_product":{"name":p["name"],"external_id":external},"sync_variants":[{"variant_id":vid,"retail_price":p["price"],"files":[spec]} for vid in vids]}
             result,err=pf("/store/products",store,payload)
             if err: return self.reply(502,b+"<p>Creation not confirmed: "+esc(err)+"</p><p>Your artwork is saved as Printful file "+esc(entry["file_id"])+". Check your catalog before retrying. Direct creation is supported for Manual orders / API stores. For other integrations, create the listing in your ecommerce platform.</p>"+retry)
             pid=result.get("result",{}).get("id")
@@ -725,6 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         raw=base64.urlsafe_b64encode(json.dumps(plan,separators=(",",":")).encode()).decode()
         sig=hmac.new(PASSWORD.encode(),("merch-plan:"+raw).encode(),hashlib.sha256).hexdigest()
         b+="<p>Selected "+str(len(rows))+" variants. Upload the replacement transparent PNG, then review its mockups before approving the change.</p><form method=post action='/studio/mockup-upload' enctype='multipart/form-data'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><input type=file name=image accept='image/png' required><label><input type=checkbox name=consent value=yes required> Allow Printful to fetch this image via a temporary unguessable link (up to 30 minutes).</label><button>Preview replacement artwork</button></form>"
+        b+="<form method=post action='/studio/editor'><input type=hidden name=plan value='"+esc(raw+"."+sig)+"'><button>Edit size / placement instead</button></form>"
         return self.reply(200,b)
     def apply_replacement(self,entry,retry,b):
         p=entry["plan"]; store=p["store"]; pid=p["replace_pid"]
@@ -746,7 +798,8 @@ class Handler(BaseHTTPRequestHandler):
             todo.append(row)
         updated=[]
         for row in todo:
-            spec={"id":new_id,"type":row["type"],"position":entry["position"]}
+            spec={"id":new_id,"type":row["type"]}
+            if not p.get("composed"): spec["position"]=entry["position"]
             _,err=pf("/store/variants/"+str(row["id"]),store,{"files":[spec]},method="PUT")
             if err: return self.reply(502,b+"<p>Updated "+str(len(updated))+" before an error: "+esc(err)+"</p><p>Check the product; retry skips variants already updated.</p>"+retry+back)
             updated.append(row["id"])
